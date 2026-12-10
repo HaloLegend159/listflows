@@ -395,7 +395,8 @@ function subscribeShared() {
   }, e => { console.error(e); S.sharedSubscribed = false; }));
 }
 function applyListChanges(snap, map) {
-  snap.docChanges().forEach(ch => {
+  // includeMetadataChanges so we also hear when Firebase confirms a brand-new list is saved
+  snap.docChanges({ includeMetadataChanges: true }).forEach(ch => {
     const id = ch.doc.id;
     if (ch.type === "removed") {
       map.delete(id);
@@ -410,7 +411,9 @@ function applyListChanges(snap, map) {
 }
 function syncTaskSubs() {
   for (const l of allAccessibleLists()) {
-    if (S.taskUnsubs.has(l.id) || l._pending) continue;   // wait until the list is saved on the server
+    if (S.taskUnsubs.has(l.id)) continue;
+    // A list created a moment ago may not be confirmed yet; wait briefly, but never more than ~3s
+    if (l._pending) { if (!l._pendingSince) l._pendingSince = Date.now(); if (Date.now() - l._pendingSince < 3000) { setTimeout(syncTaskSubs, 600); continue; } }
     const lid = l.id;
     if (!S.tasks.has(lid)) S.tasks.set(lid, new Map());
     S.taskUnsubs.set(lid, onSnapshot(taskCol(lid), snap => {
