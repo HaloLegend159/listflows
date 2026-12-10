@@ -3,9 +3,76 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spruced List</title>
-<meta name="description" content="Spruced List — simple task lists you can keep private or share.">
+<title>Spruced List · Free To-Do Lists You Can Keep Private or Share</title>
+<meta name="description" content="Spruced List is a free, simple to-do list app. Keep your task lists private or share any list by email with edit or view-only access. Due dates, reminders, notes and more.">
+<link rel="canonical" href="https://sprucedlist.online/">
+<meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="theme-color" content="#0e0f11">
+<meta name="application-name" content="Spruced List">
+<meta name="apple-mobile-web-app-title" content="Spruced List">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+
+<!-- Social sharing previews (Facebook, iMessage, Discord, Slack, LinkedIn, X) -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Spruced List">
+<meta property="og:url" content="https://sprucedlist.online/">
+<meta property="og:title" content="Spruced List · Free To-Do Lists You Can Keep Private or Share">
+<meta property="og:description" content="Simple task lists that stay private until you share them. Due dates, reminders, notes, images and counters. Free, in any browser.">
+<meta property="og:image" content="https://sprucedlist.online/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Spruced List showing a Work list with tasks, priorities and due dates">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Spruced List · Free To-Do Lists You Can Keep Private or Share">
+<meta name="twitter:description" content="Simple task lists that stay private until you share them. Free, in any browser.">
+<meta name="twitter:image" content="https://sprucedlist.online/og-image.jpg">
+
+<!-- Structured data for Google -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://sprucedlist.online/#website",
+      "url": "https://sprucedlist.online/",
+      "name": "Spruced List",
+      "description": "Free to-do lists you can keep private or share."
+    },
+    {
+      "@type": "WebApplication",
+      "@id": "https://sprucedlist.online/#app",
+      "name": "Spruced List",
+      "url": "https://sprucedlist.online/",
+      "image": "https://sprucedlist.online/icon-512.png",
+      "screenshot": "https://sprucedlist.online/app-preview.jpg",
+      "applicationCategory": "ProductivityApplication",
+      "operatingSystem": "Any (web browser)",
+      "browserRequirements": "Requires JavaScript",
+      "description": "A free, simple to-do list app. Lists stay private until you share them by email with edit or view-only access. Includes due dates, reminders, notes, images, counters and PDF export.",
+      "featureList": ["Private task lists", "Share lists by email", "Edit or view-only sharing", "Due dates and reminders", "Priorities and pinned tasks", "Notes and image attachments", "Counters with goals", "PDF and JSON export"],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://sprucedlist.online/#faq",
+      "mainEntity": [
+        { "@type": "Question", "name": "Is Spruced List free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Spruced List is free to use, with no ads. There is an optional tip jar if you'd like to support it." } },
+        { "@type": "Question", "name": "Who can see my lists?", "acceptedAnswer": { "@type": "Answer", "text": "Only you. A list is private until you share it with someone's email address, and sharing one list never reveals your other lists." } },
+        { "@type": "Question", "name": "Do people need an account to see a list I share?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. They create a free account with the email you shared to, and the list appears under Shared with me. You choose whether each person can edit or only view." } },
+        { "@type": "Question", "name": "Does Spruced List work on my phone?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. It works in any modern browser on phones, tablets and computers, and your lists stay in sync everywhere you sign in. You can also add it to your home screen." } },
+        { "@type": "Question", "name": "Can I export my tasks?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Any list can be exported as a PDF or a JSON file, and JSON files can be imported back in, including files from the ListFlow desktop app." } },
+        { "@type": "Question", "name": "Does it send reminders?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Set a reminder on any task and Spruced List notifies you while it's open in a browser tab, using your browser's notifications if you allow them." } }
+      ]
+    }
+  ]
+}
+</script>
+<script>
+  // Returning signed-in users skip the landing page so it doesn't flash before the app loads
+  try { if (localStorage.getItem("sl_signed_in") === "1") document.documentElement.classList.add("authed"); } catch (e) {}
+</script>
 <link rel="icon" href="favicon.ico?v=2" sizes="48x48">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=2">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=2">
@@ -74,15 +141,7 @@ kbd{font-family:var(--font);font-size:11px;color:var(--muted);border:1px solid v
 .switch input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
 .switch input:disabled+span{opacity:.5;cursor:default}
 
-/* ---------- auth ---------- */
-#auth{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;
-  background:radial-gradient(ellipse at 50% -10%,rgba(62,165,122,.10),transparent 60%),var(--bg)}
-.auth-card{width:100%;max-width:360px}
-.auth-logo{display:flex;align-items:center;gap:12px;justify-content:center;margin-bottom:28px}
-.auth-logo .mark{width:56px;height:56px}
-.auth-logo span{font-size:20px;font-weight:600;letter-spacing:-.01em}
-.auth-box{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px}
-.auth-box h1{font-size:18px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+/* ---------- auth form ---------- */
 .auth-box .sub{color:var(--muted);margin:0 0 22px;font-size:13px}
 .auth-box label{display:block;font-size:12px;font-weight:500;color:var(--text-2);margin:12px 0 6px}
 .auth-box .input{height:38px}
@@ -95,6 +154,67 @@ kbd{font-family:var(--font);font-size:11px;color:var(--muted);border:1px solid v
 .auth-foot{display:flex;justify-content:space-between;margin-top:16px;font-size:13px}
 .link{color:var(--accent-text);font-weight:500}
 .link:hover{text-decoration:underline}
+/* ---------- landing (signed-out) ---------- */
+#auth{min-height:100%;background:radial-gradient(ellipse at 70% -10%,rgba(62,165,122,.12),transparent 55%),var(--bg)}
+html.authed #auth{display:none}
+.boot{display:none;position:fixed;inset:0;align-items:center;justify-content:center}
+.boot img{opacity:.5;animation:fade 1s ease infinite alternate}
+html.authed .boot{display:flex}
+html.authed body.app-ready .boot,body.landing-ready .boot{display:none}
+.l-nav{max-width:1120px;margin:0 auto;padding:18px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.l-brand{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:600;font-size:17px;letter-spacing:-.01em}
+.l-brand .mark{width:34px;height:34px}
+.l-links{display:flex;align-items:center;gap:22px}
+.l-links a{color:var(--text-2);text-decoration:none;font-size:14px}
+.l-links a:hover{color:var(--text)}
+.hero{max-width:1120px;margin:0 auto;padding:56px 24px 40px;display:grid;grid-template-columns:1.15fr .85fr;gap:56px;align-items:center}
+.kicker{color:var(--accent-text);font-weight:600;font-size:13px;letter-spacing:.04em;text-transform:uppercase;margin:0 0 14px}
+.hero h1{font-size:50px;line-height:1.08;letter-spacing:-.035em;margin:0;font-weight:700}
+.lead{font-size:18px;color:var(--text-2);line-height:1.6;margin:20px 0 0;max-width:34em}
+.ticks{list-style:none;padding:0;margin:26px 0 0;display:grid;gap:10px}
+.ticks li{position:relative;padding-left:28px;color:var(--text-2)}
+.ticks li:before{content:"";position:absolute;left:0;top:2px;width:18px;height:18px;border-radius:50%;background:var(--accent-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235fc497' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center/11px no-repeat}
+.auth-card{width:100%;max-width:400px;justify-self:end}
+.auth-box{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px;box-shadow:0 30px 80px rgba(0,0,0,.35)}
+.auth-box h2{font-size:18px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+.auth-box.flash{animation:pulse .6s ease}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(62,165,122,.5)}100%{box-shadow:0 0 0 14px rgba(62,165,122,0)}}
+.shot{max-width:1120px;margin:24px auto 0;padding:0 24px}
+.shot img{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--border-2);box-shadow:0 40px 100px rgba(0,0,0,.5)}
+.l-sec{max-width:1120px;margin:0 auto;padding:96px 24px 0}
+.l-sec h2,.l-cta h2{font-size:32px;letter-spacing:-.025em;line-height:1.2;margin:0;font-weight:700}
+.l-intro{color:var(--text-2);font-size:17px;margin:12px 0 0;max-width:40em;line-height:1.6}
+.feat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:36px}
+.feat{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px}
+.feat h3{margin:0 0 8px;font-size:16px;font-weight:600}
+.feat p{margin:0;color:var(--text-2);line-height:1.6;font-size:14px}
+.steps{list-style:none;padding:0;margin:36px 0 0;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;counter-reset:s}
+.steps li{counter-increment:s;padding:22px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.steps li:before{content:counter(s);display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:var(--accent-soft);color:var(--accent-text);font-weight:700;font-size:13px;margin-bottom:14px}
+.steps b{display:block;font-weight:600;margin-bottom:6px}
+.steps span{color:var(--text-2);line-height:1.6;font-size:14px}
+.faq{margin-top:28px;border-top:1px solid var(--border);max-width:820px}
+.faq details{border-bottom:1px solid var(--border)}
+.faq summary{cursor:pointer;list-style:none;padding:18px 32px 18px 0;font-weight:500;font-size:16px;position:relative}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary:after{content:"+";position:absolute;right:4px;top:14px;font-size:22px;color:var(--muted);font-weight:300}
+.faq details[open] summary:after{content:"−"}
+.faq p{margin:0 0 18px;color:var(--text-2);line-height:1.65;max-width:44em}
+.l-cta{max-width:1120px;margin:96px auto 0;padding:56px 24px;text-align:center;border-top:1px solid var(--border)}
+.l-cta p{color:var(--text-2);margin:12px 0 24px;font-size:17px}
+.l-foot{max-width:1120px;margin:0 auto;padding:28px 24px 40px;display:flex;flex-wrap:wrap;gap:22px;align-items:center;color:var(--faint);font-size:13px;border-top:1px solid var(--border)}
+.l-foot a,.l-foot .link{color:var(--muted);text-decoration:none;font-weight:400;font-size:13px}
+.l-foot a:hover,.l-foot .link:hover{color:var(--text)}
+@media (max-width:900px){
+  .hero{grid-template-columns:1fr;gap:36px;padding-top:28px}
+  .auth-card{justify-self:stretch;max-width:none}
+  .hero h1{font-size:36px}
+  .feat-grid{grid-template-columns:1fr 1fr}
+  .steps{grid-template-columns:1fr}
+  .l-links a{display:none}
+  .l-sec{padding-top:72px}
+}
+@media (max-width:560px){ .feat-grid{grid-template-columns:1fr} .hero h1{font-size:32px} .lead{font-size:16px} }
 
 /* ---------- layout ---------- */
 #app{display:flex;height:100%}
@@ -372,33 +492,113 @@ input.title:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-s
 </head>
 <body>
 
-<!-- ======== AUTH ======== -->
-<div id="auth" class="hidden">
-  <div class="auth-card">
-    <div class="auth-logo"><img class="mark" src="icon-192.png" alt="" width="36" height="36"><span>Spruced List</span></div>
-    <div class="auth-box">
-      <h1 id="auth-title">Welcome back</h1>
-      <p class="sub" id="auth-sub">Sign in to your lists.</p>
-      <button class="btn lg google" id="auth-google" type="button">
-        <svg width="16" height="16" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
-        Continue with Google
-      </button>
-      <div class="or">or</div>
-      <form id="auth-form" novalidate>
-        <label for="auth-email">Email</label>
-        <input class="input" id="auth-email" type="email" autocomplete="email" required>
-        <label for="auth-pass">Password</label>
-        <input class="input" id="auth-pass" type="password" autocomplete="current-password" required minlength="6">
-        <button class="btn primary lg" id="auth-submit" type="submit">Sign in</button>
-      </form>
-      <div class="auth-err" id="auth-err"></div>
-      <div class="auth-foot">
-        <button class="link" id="auth-toggle" type="button">Create an account</button>
-        <button class="link" id="auth-forgot" type="button">Forgot password?</button>
+<!-- ======== LANDING + SIGN IN (what visitors and search engines see) ======== -->
+<div id="auth">
+  <header class="l-nav">
+    <a class="l-brand" href="/" aria-label="Spruced List home"><img class="mark" src="icon-192.png" alt="" width="34" height="34"><span>Spruced List</span></a>
+    <nav class="l-links">
+      <a href="#features">Features</a>
+      <a href="#sharing">Sharing</a>
+      <a href="#faq">FAQ</a>
+      <button class="btn" type="button" data-auth="signin">Sign in</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-text">
+        <p class="kicker">Free to-do list app</p>
+        <h1>To-do lists that stay private until you share them.</h1>
+        <p class="lead">Spruced List keeps your tasks simple: quick to add, easy to finish, and yours alone until you choose to share a list with someone.</p>
+        <ul class="ticks">
+          <li>Free, with no ads</li>
+          <li>Works on phone, tablet and computer</li>
+          <li>Share any list by email, with edit or view-only access</li>
+        </ul>
       </div>
-    </div>
-  </div>
+
+      <div class="auth-card" id="auth-card">
+        <div class="auth-box">
+          <h2 id="auth-title">Create your free account</h2>
+          <p class="sub" id="auth-sub">Your lists stay private until you share them.</p>
+          <button class="btn lg google" id="auth-google" type="button">
+            <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+            Continue with Google
+          </button>
+          <div class="or">or</div>
+          <form id="auth-form" novalidate>
+            <label for="auth-email">Email</label>
+            <input class="input" id="auth-email" type="email" autocomplete="email" required>
+            <label for="auth-pass">Password</label>
+            <input class="input" id="auth-pass" type="password" autocomplete="new-password" required minlength="6">
+            <button class="btn primary lg" id="auth-submit" type="submit">Create account</button>
+          </form>
+          <div class="auth-err" id="auth-err" role="alert"></div>
+          <div class="auth-foot">
+            <button class="link" id="auth-toggle" type="button">I already have an account</button>
+            <button class="link hidden" id="auth-forgot" type="button">Forgot password?</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="shot" aria-label="Screenshot">
+      <img src="app-preview.jpg" alt="Spruced List showing a Work list with priorities, due dates, a reminder, a counter and an open task with notes" width="1600" height="941" loading="lazy" decoding="async">
+    </section>
+
+    <section class="l-sec" id="features">
+      <h2>Everything a to-do list should do. Nothing it shouldn't.</h2>
+      <p class="l-intro">No projects to configure and no learning curve. Type a task, press Enter, get on with your day.</p>
+      <div class="feat-grid">
+        <article class="feat"><h3>Add tasks in a second</h3><p>Type and press Enter. Keep typing to add the next one. Press <kbd>N</kbd> from anywhere to start a new task.</p></article>
+        <article class="feat"><h3>Private by default</h3><p>Every list is yours alone. Nobody sees anything unless you share that specific list with them.</p></article>
+        <article class="feat"><h3>Share a list by email</h3><p>Invite family, friends or coworkers to one list and choose whether they can edit or only view it.</p></article>
+        <article class="feat"><h3>Due dates and reminders</h3><p>Set a due date in one click, see what's due on the Today page, and get a reminder when it's time.</p></article>
+        <article class="feat"><h3>Notes, images and counters</h3><p>Add notes and photos to a task, or track a count toward a goal, like 10 client calls or 100 push-ups.</p></article>
+        <article class="feat"><h3>Undo anything</h3><p>Checked something off or deleted it by mistake? Every change saves itself, and one click brings it back.</p></article>
+        <article class="feat"><h3>On every device</h3><p>Open it in any browser and your lists stay in sync. Add it to your phone's home screen for one-tap access.</p></article>
+        <article class="feat"><h3>Export to PDF or JSON</h3><p>Print a list, send it to someone, or back it up. Imports files from the ListFlow desktop app too.</p></article>
+        <article class="feat"><h3>Free</h3><p>No subscription, no ads and no paid tier. If you find it useful, there's a tip jar.</p></article>
+      </div>
+    </section>
+
+    <section class="l-sec" id="sharing">
+      <h2>Share a list in three steps</h2>
+      <ol class="steps">
+        <li><b>Open the list</b><span>Pick the grocery list, the house projects list, or whichever one you want help with.</span></li>
+        <li><b>Click Share and enter an email</b><span>Choose “Can edit” or “Can view” for each person. Change it or remove them any time.</span></li>
+        <li><b>They sign in and it's there</b><span>The list shows up under “Shared with me”, and changes appear for everyone right away.</span></li>
+      </ol>
+    </section>
+
+    <section class="l-sec" id="faq">
+      <h2>Frequently asked questions</h2>
+      <div class="faq">
+        <details><summary>Is Spruced List free?</summary><p>Yes. Spruced List is free to use, with no ads. There is an optional tip jar if you'd like to support it.</p></details>
+        <details><summary>Who can see my lists?</summary><p>Only you. A list is private until you share it with someone's email address, and sharing one list never reveals your other lists.</p></details>
+        <details><summary>Do people need an account to see a list I share?</summary><p>Yes. They create a free account with the email you shared to, and the list appears under “Shared with me”. You choose whether each person can edit or only view.</p></details>
+        <details><summary>Does Spruced List work on my phone?</summary><p>Yes. It works in any modern browser on phones, tablets and computers, and your lists stay in sync everywhere you sign in. You can also add it to your home screen.</p></details>
+        <details><summary>Can I export my tasks?</summary><p>Yes. Any list can be exported as a PDF or a JSON file, and JSON files can be imported back in, including files from the ListFlow desktop app.</p></details>
+        <details><summary>Does it send reminders?</summary><p>Yes. Set a reminder on any task and Spruced List notifies you while it's open in a browser tab, using your browser's notifications if you allow them.</p></details>
+      </div>
+    </section>
+
+    <section class="l-cta">
+      <h2>Get your lists spruced up.</h2>
+      <p>Free, takes ten seconds, and your first list is ready right away.</p>
+      <button class="btn primary lg" type="button" data-auth="signup">Create a free account</button>
+    </section>
+  </main>
+
+  <footer class="l-foot">
+    <span>© <span id="yr">2026</span> Spruced List</span>
+    <a href="https://ko-fi.com/halolegend159" target="_blank" rel="noopener">Tip jar</a>
+    <a href="#faq">FAQ</a>
+    <button class="link" type="button" data-auth="signin">Sign in</button>
+  </footer>
 </div>
+<div class="boot" aria-hidden="true"><img src="icon-192.png" alt="" width="48" height="48"></div>
+<noscript><p style="text-align:center;padding:40px;color:#b3b5bc">Spruced List needs JavaScript to run. Please turn it on in your browser settings.</p></noscript>
 
 <!-- ======== APP ======== -->
 <div id="app" class="hidden">

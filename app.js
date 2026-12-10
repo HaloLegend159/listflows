@@ -288,10 +288,17 @@ function showMenu(anchor, items, { align = "right" } = {}) {
 /* =========================================================
    Auth
    ========================================================= */
-let authMode = "signin";
+let authMode = "signup";   // most visitors on the landing page are new
+const LANDING_TITLE = document.title;
+const yr = $("#yr"); if (yr) yr.textContent = new Date().getFullYear();
 function showAuth() {
   $("#app").classList.add("hidden");
   $("#auth").classList.remove("hidden");
+  document.documentElement.classList.remove("authed");
+  document.body.classList.add("landing-ready");
+  document.body.classList.remove("app-ready");
+  document.title = LANDING_TITLE;
+  try { localStorage.removeItem("sl_signed_in"); } catch (_) { }
 }
 function authError(e) {
   const map = {
@@ -310,17 +317,25 @@ function authError(e) {
   };
   $("#auth-err").textContent = map[e.code] ?? (e.message || "Sign-in failed.");
 }
-$("#auth-toggle").onclick = () => {
-  authMode = authMode === "signin" ? "signup" : "signin";
-  const up = authMode === "signup";
-  $("#auth-title").textContent = up ? "Create your account" : "Welcome back";
-  $("#auth-sub").textContent = up ? "Free. Your lists stay private until you share them." : "Sign in to your lists.";
+function setAuthMode(mode) {
+  authMode = mode;
+  const up = mode === "signup";
+  $("#auth-title").textContent = up ? "Create your free account" : "Welcome back";
+  $("#auth-sub").textContent = up ? "Your lists stay private until you share them." : "Sign in to your lists.";
   $("#auth-submit").textContent = up ? "Create account" : "Sign in";
   $("#auth-toggle").textContent = up ? "I already have an account" : "Create an account";
   $("#auth-forgot").classList.toggle("hidden", up);
   $("#auth-pass").autocomplete = up ? "new-password" : "current-password";
   $("#auth-err").textContent = "";
-};
+}
+$("#auth-toggle").onclick = () => setAuthMode(authMode === "signin" ? "signup" : "signin");
+$$("[data-auth]").forEach(b => b.addEventListener("click", () => {
+  setAuthMode(b.dataset.auth);
+  const card = $("#auth-card");
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  const box = $(".auth-box", card); box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
+  setTimeout(() => $("#auth-email").focus({ preventScroll: true }), 350);
+}));
 $("#auth-form").onsubmit = async e => {
   e.preventDefault();
   $("#auth-err").textContent = "";
@@ -354,6 +369,8 @@ onAuthStateChanged(auth, user => {
   S.email = (user.email || "").toLowerCase();
   $("#auth").classList.add("hidden");
   $("#app").classList.remove("hidden");
+  document.body.classList.add("app-ready");
+  try { localStorage.setItem("sl_signed_in", "1"); } catch (_) { }
   start();
 });
 
