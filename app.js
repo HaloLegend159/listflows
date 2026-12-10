@@ -1,4 +1,4 @@
-// ListFlow Web — app.js
+// Spruced List (sprucedlist.online) — app.js
 // GitHub Pages + Firebase (Auth + Firestore). Private lists per user, shared lists by email.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
@@ -928,7 +928,7 @@ function openShare(lid) {
       <button class="btn primary" id="sh-add">Share</button>
     </div>
     <div class="people" id="sh-people"></div>
-    <div class="hint">They'll see this list under <b>Shared with Me</b> after they sign in to ListFlow with that email (and verify it). Your other lists stay private.</div>
+    <div class="hint">They'll see this list under <b>Shared with Me</b> after they sign in to Spruced List with that email (and verify it). Your other lists stay private.</div>
     <div class="modal-actions"><button class="btn" id="sh-done">Done</button></div></div>`);
   const draw = () => {
     const l = listById(lid); if (!l) return m.close();
@@ -1000,7 +1000,7 @@ function settingsHtml() {
       <button class="btn" id="ex-all">Export ALL lists as JSON</button>
       <div class="s-divider"></div>
       <div class="s-sub">Import</div>
-      <p class="s-intro">Import a .json file exported from ListFlow. For tasks that already exist, choose whether to replace or merge.</p>
+      <p class="s-intro">Import a .json file exported from Spruced List or the ListFlow desktop app. For tasks that already exist, choose whether to replace or merge.</p>
       <button class="btn primary" id="im-btn">Import JSON file...</button>
     </div>
     <div class="s-sec">
@@ -1013,7 +1013,7 @@ function settingsHtml() {
       ${row("", `Signed in as ${esc(S.email)}`, S.user.emailVerified ? "Email verified" : "Email not verified — lists shared with you won't appear until you verify", `<button class="btn" id="sign-out">Sign out</button>`)}
     </div>
     <div class="s-sec"><div class="s-label">ABOUT</div>
-      <div class="s-about"><div><div class="name">ListFlow</div><div class="ver">Web version ${VERSION}</div></div>
+      <div class="s-about"><div><div class="name">Spruced List</div><div class="ver">Web version ${VERSION}</div></div>
       <button class="btn" id="reload">Check for updates</button></div>
     </div>
   </div>`;
@@ -1027,9 +1027,9 @@ function updateSettings() {
   sel.innerHTML = allAccessibleLists().map(l => `<option value="${l.id}">${esc(l.name)}${isOwner(l) ? "" : " (shared)"}</option>`).join("") || `<option value="">No lists</option>`;
   if (cur && listById(cur)) sel.value = cur;
   const hint = $("#notif-hint");
-  if (!("Notification" in window)) hint.textContent = "This browser doesn't support notifications. Reminders will show as pop-ups inside ListFlow.";
-  else if (Notification.permission === "denied") hint.textContent = "Notifications are blocked for this site in your browser settings. Reminders will show inside ListFlow only.";
-  else hint.textContent = "Reminders and summaries fire while ListFlow is open in a browser tab.";
+  if (!("Notification" in window)) hint.textContent = "This browser doesn't support notifications. Reminders will show as pop-ups inside Spruced List.";
+  else if (Notification.permission === "denied") hint.textContent = "Notifications are blocked for this site in your browser settings. Reminders will show inside Spruced List only.";
+  else hint.textContent = "Reminders and summaries fire while Spruced List is open in a browser tab.";
 }
 function bindSettings() {
   $$("[data-set]").forEach(el => el.onchange = () => {
@@ -1052,7 +1052,7 @@ function bindSettings() {
   };
   $("#ex-all").onclick = () => {
     const ls = allAccessibleLists(); if (!ls.length) return toast("No lists to export.", { error: true });
-    download(`ListFlow_all_${todayStr()}.json`, JSON.stringify(exportPayload(ls), null, 2));
+    download(`SprucedList_all_${todayStr()}.json`, JSON.stringify(exportPayload(ls), null, 2));
   };
   $("#im-btn").onclick = () => $("#import-file").click();
   $("#sign-out").onclick = () => signOut(auth);

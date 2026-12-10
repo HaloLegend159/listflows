@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myEmail()  { return request.auth.token.email.lower(); }
+    function verified() { return request.auth.token.email_verified == true; }
+
+    function listDoc(listId) { return get(/databases/$(database)/documents/lists/$(listId)).data; }
+
+    // Owner, or a verified user whose email is in sharedEmails
+    function isMember(d) {
+      return signedIn() && (
+        d.ownerId == request.auth.uid ||
+        (verified() && myEmail() in d.sharedEmails)
+      );
+    }
+    // Owner, or a shared user with the "edit" role
+    function isEditor(d) {
+      return signedIn() && (
+        d.ownerId == request.auth.uid ||
+        (verified() && myEmail() in d.sharedEmails && d.roles.get(myEmail(), 'view') == 'edit')
+      );
+    }
+
+    // Each user's own settings — nobody else can read them
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /lists/{listId} {
+      allow read: if isMember(resource.data);
+
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.sharedEmails is list
+        && request.resource.data.roles is map;
+
+      allow update: if signedIn() && (
+        // Owner can change anything except who owns it
+        (resource.data.ownerId == request.auth.uid
+          && request.resource.data.ownerId == resource.data.ownerId)
+        ||
+        // A shared user may only remove THEMSELVES ("Leave list")
+        (verified() && myEmail() in resource.data.sharedEmails
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sharedEmails', 'roles'])
+          && !(myEmail() in request.resource.data.sharedEmails)
+          && request.resource.data.sharedEmails.size() == resource.data.sharedEmails.size() - 1
+          && request.resource.data.roles.diff(resource.data.roles).affectedKeys().hasOnly([myEmail()]))
+      );
+
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      match /tasks/{taskId} {
+        allow read:  if isMember(listDoc(listId));
+        allow write: if isEditor(listDoc(listId));
+      }
+
+      match /images/{imageId} {
+        allow read: if isMember(listDoc(listId));
+        allow create, update: if isEditor(listDoc(listId))
+          && request.resource.data.data is string
+          && request.resource.data.data.size() < 1000000;
+        allow delete: if isEditor(listDoc(listId));
+      }
+    }
+  }
+}
