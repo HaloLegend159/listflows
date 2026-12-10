@@ -27,7 +27,15 @@ const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
 const pad = n => String(n).padStart(2, "0");
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const todayStr = () => ymd(new Date());
-const PRIORITIES = ["low", "medium", "high"];
+const PRIORITIES = ["low", "medium", "high"];   // desktop app: 0 = Low, 1 = Medium, 2 = High
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); }));
+function isoLocal(ms) {
+  if (ms == null || ms === "") return null;
+  const d = new Date(ms); if (isNaN(d)) return null;
+  const off = -d.getTimezoneOffset(), a = Math.abs(off);
+  return `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}${off >= 0 ? "+" : "-"}${pad(a / 60 | 0)}:${pad(a % 60)}`;
+}
+function fmtNum(n, decimals) { n = Number(n) || 0; return decimals ? String(Math.round(n * 100) / 100) : String(Math.round(n)); }
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function fmtDue(s) {
@@ -465,11 +473,12 @@ function taskRow(lid, t, { showList = false } = {}) {
         <span class="due ${dueCls}">${esc(dueTxt)}</span>
         ${showList ? `<span class="meta-list">${esc(l?.name || "")}</span>` : ""}
         ${t.reminderAt && !t.reminderFired ? `<span>⏰ ${esc(fmtDateTime(t.reminderAt))}</span>` : ""}
+        ${t.solved && t.completionNote ? `<span title="${esc(t.completionNote)}">✓ ${esc(t.completionNote.length > 60 ? t.completionNote.slice(0, 60) + "…" : t.completionNote)}</span>` : ""}
         ${t.notes?.length ? `<span>💬 ${t.notes.length}</span>` : ""}
         ${t.imageCount ? `<span>🖼 ${t.imageCount}</span>` : ""}
       </div>
     </div>
-    ${c ? `<div class="counter"><button data-act="dec" ${ro ? "disabled" : ""}>−</button><span>${c.count || 0}/${c.goal || 0}</span><button data-act="inc" ${ro ? "disabled" : ""}>+</button></div>` : ""}
+    ${c ? `<div class="counter"><button data-act="dec" ${ro ? "disabled" : ""}>−</button><span>${fmtNum(c.count, c.allowDecimals)}${c.goal ? "/" + fmtNum(c.goal, c.allowDecimals) : ""}${c.unit ? " " + esc(c.unit) : ""}</span><button data-act="inc" ${ro ? "disabled" : ""}>+</button></div>` : ""}
     <button class="more" data-act="menu" title="More">•••</button>
   </div>`;
 }
@@ -557,7 +566,7 @@ $("#new-list").onclick = async () => {
   if (!name) return;
   try {
     const ref = await addDoc(listCol(), {
-      name, ownerId: S.user.uid, ownerEmail: S.email, ownerName: S.user.displayName || "",
+      name, uuid: newId(), type: 0, ownerId: S.user.uid, ownerEmail: S.email, ownerName: S.user.displayName || "",
       sharedEmails: [], roles: {}, createdAt: Date.now(),
     });
     go({ type: "list", id: ref.id });
@@ -613,7 +622,9 @@ async function toggleSolved(lid, t) {
 }
 async function bumpCounter(lid, t, delta) {
   const c = { ...t.counter };
-  c.count = Math.max(0, (Number(c.count) || 0) + delta);
+  const step = Number(c.step) > 0 ? Number(c.step) : 1;
+  c.count = Math.max(0, (Number(c.count) || 0) + delta * step);
+  c.count = c.allowDecimals ? Math.round(c.count * 100) / 100 : Math.round(c.count);
   const patch = { counter: c, updatedAt: Date.now() };
   const goal = Number(c.goal) || 0;
   if (c.autoSolve && goal > 0 && c.count >= goal && !t.solved) { patch.solved = true; patch.solvedAt = Date.now(); }
@@ -655,7 +666,7 @@ async function deleteTaskDeep(lid, tid) {
 }
 async function copyTask(srcLid, t, dstLid, { titleSuffix = "" } = {}) {
   const { id, ...data } = t;
-  const ref = doc(taskCol(dstLid));
+  const ref = doc(taskCol(dstLid), newId());
   const now = Date.now();
   await setDoc(ref, { ...data, title: (data.title || "") + titleSuffix, createdAt: now, updatedAt: now, createdBy: S.user.uid });
   if (t.imageCount) {
@@ -725,14 +736,14 @@ function openTask(lid, taskId) {
     counter: null, notes: [], imageCount: 0,
   };
   d.notes = Array.isArray(d.notes) ? d.notes : [];
-  const tid = taskId || doc(taskCol(lid)).id;
+  const tid = taskId || newId();
   let images = [];          // {id, data, isNew}
   const removedImages = [];
   let priority = PRIORITIES.includes(d.priority) ? d.priority : "medium";
   let dirty = false;
 
   const remLocal = d.reminderAt ? (() => { const x = new Date(d.reminderAt); return `${ymd(x)}T${pad(x.getHours())}:${pad(x.getMinutes())}`; })() : "";
-  const ctr = d.counter || { enabled: false, count: 0, goal: 10, autoSolve: S.settings.autoSolveCounters };
+  const ctr = { enabled: false, count: 0, goal: 10, autoSolve: S.settings.autoSolveCounters, step: 1, unit: "", allowDecimals: false, history: [], ...(d.counter || {}) };
   const dis = ro ? "disabled" : "";
 
   const m = openModal(`
@@ -745,6 +756,7 @@ function openTask(lid, taskId) {
         <label><input type="checkbox" id="td-solved" ${d.solved ? "checked" : ""} ${dis}> Solved</label>
         <label><input type="checkbox" id="td-pinned" ${d.pinned ? "checked" : ""} ${dis}> Pinned</label>
       </div>
+      <textarea class="field ${d.solved ? "" : "hidden"}" id="td-cnote" placeholder="Completion note (how it got solved)" style="margin-top:10px;min-height:56px;resize:vertical" ${dis}>${esc(d.completionNote || "")}</textarea>
       <div class="sec-label">PRIORITY</div>
       <div class="seg" id="td-pri">${PRIORITIES.map(p => `<button data-p="${p}" class="${p === priority ? "on" : ""}" ${dis}>${cap(p)}</button>`).join("")}</div>
       <div class="td-box">
@@ -754,8 +766,11 @@ function openTask(lid, taskId) {
         <input type="date" class="field ${d.dueDate ? "" : "hidden"}" id="td-due" value="${esc(d.dueDate || "")}" ${dis}>
         <label><input type="checkbox" id="td-ctr-on" ${ctr.enabled ? "checked" : ""} ${dis}> Counter</label>
         <div class="td-ctr ${ctr.enabled ? "" : "hidden"}" id="td-ctr">
-          Count <input type="number" id="td-ctr-count" min="0" value="${Number(ctr.count) || 0}" ${dis}>
-          Goal <input type="number" id="td-ctr-goal" min="0" value="${Number(ctr.goal) || 0}" ${dis}>
+          Count <input type="number" id="td-ctr-count" min="0" step="any" value="${Number(ctr.count) || 0}" ${dis}>
+          Goal <input type="number" id="td-ctr-goal" min="0" step="any" value="${Number(ctr.goal) || 0}" title="0 = no goal" ${dis}>
+          Step <input type="number" id="td-ctr-step" min="0" step="any" value="${Number(ctr.step) || 1}" ${dis}>
+          Unit <input type="text" id="td-ctr-unit" value="${esc(ctr.unit || "")}" maxlength="20" style="width:80px;background:#171c28;border:1px solid var(--line);border-radius:6px;padding:8px 10px;outline:none" ${dis}>
+          <label><input type="checkbox" id="td-ctr-dec" ${ctr.allowDecimals ? "checked" : ""} ${dis}> Allow decimals</label>
           <label><input type="checkbox" id="td-ctr-auto" ${ctr.autoSolve ? "checked" : ""} ${dis}> Auto-solve on goal met</label>
         </div>
       </div>
@@ -796,6 +811,7 @@ function openTask(lid, taskId) {
       if (e.target.checked && !E("td-due").value) E("td-due").value = todayStr();
     };
     E("td-ctr-on").onchange = e => E("td-ctr").classList.toggle("hidden", !e.target.checked);
+    E("td-solved").addEventListener("change", e => E("td-cnote").classList.toggle("hidden", !e.target.checked));
     E("td-attach").onclick = () => E("td-file").click();
     E("td-file").onchange = async e => {
       for (const f of [...e.target.files]) {
@@ -816,7 +832,7 @@ function openTask(lid, taskId) {
   function addNote() {
     const inp = E("td-note-in"); const text = inp.value.trim();
     if (!text) return;
-    d.notes.push({ id: Math.random().toString(36).slice(2, 10), text, at: Date.now(), by: S.user.displayName || S.email });
+    d.notes.push({ id: newId(), text, at: Date.now(), updatedAt: Date.now(), by: S.user.displayName || S.email });
     inp.value = ""; dirty = true; drawNotes();
   }
   function drawNotes() {
@@ -861,7 +877,11 @@ function openTask(lid, taskId) {
     let solved = E("td-solved").checked;
     let counter = null;
     if (E("td-ctr-on").checked) {
-      counter = { enabled: true, count: Math.max(0, +E("td-ctr-count").value || 0), goal: Math.max(0, +E("td-ctr-goal").value || 0), autoSolve: E("td-ctr-auto").checked };
+      const dec = E("td-ctr-dec").checked;
+      const rnd = n => dec ? Math.round(n * 100) / 100 : Math.round(n);
+      counter = { enabled: true, count: rnd(Math.max(0, +E("td-ctr-count").value || 0)), goal: rnd(Math.max(0, +E("td-ctr-goal").value || 0)),
+        step: Math.max(0, +E("td-ctr-step").value || 1) || 1, unit: E("td-ctr-unit").value.trim(), allowDecimals: dec,
+        autoSolve: E("td-ctr-auto").checked, history: ctr.history || [] };
       if (counter.autoSolve && counter.goal > 0 && counter.count >= counter.goal) solved = true;
     }
     const wasSolved = !!existing?.solved;
@@ -871,6 +891,9 @@ function openTask(lid, taskId) {
       reminderFired: reminderAt && reminderAt === existing?.reminderAt ? !!existing.reminderFired : false,
       reminderBy: reminderAt ? (reminderAt === existing?.reminderAt ? existing.reminderBy || S.user.uid : S.user.uid) : null,
       counter, notes: d.notes, imageCount: images.length,
+      completionNote: solved ? (E("td-cnote").value.trim() || null) : null,
+      dueAt: dueDate && d.dueAt && toYmd(d.dueAt) === dueDate ? d.dueAt : null,
+      hidden: !!d.hidden, notifyOnDue: !!d.notifyOnDue, notifyOnFollowUp: reminderAt ? true : !!d.notifyOnFollowUp,
       solvedAt: solved ? (wasSolved ? existing.solvedAt || now : now) : null,
       createdAt: existing?.createdAt || now, createdBy: existing?.createdBy || S.user.uid, updatedAt: now,
     };
@@ -1029,17 +1052,30 @@ function bindSettings() {
 /* =========================================================
    Export
    ========================================================= */
-function cleanTask(t) {
+// Export uses the exact same JSON layout as the ListFlow desktop app, so files go both ways.
+function toDesktopTask(t) {
+  const c = t.counter?.enabled ? t.counter : null;
+  const pi = PRIORITIES.indexOf(t.priority);
+  let dueAt = null;
+  if (t.dueDate) dueAt = t.dueAt && toYmd(t.dueAt) === t.dueDate ? t.dueAt : isoLocal(new Date(t.dueDate + "T00:00:00").getTime());
   return {
-    id: t.id, title: t.title || "", description: t.description || "", solved: !!t.solved, pinned: !!t.pinned,
-    priority: t.priority || "medium", dueDate: t.dueDate || null, reminderAt: t.reminderAt || null,
-    counter: t.counter || null, notes: t.notes || [], createdAt: t.createdAt || null, solvedAt: t.solvedAt || null,
+    Id: t.id, Title: t.title || "", Description: t.description || null,
+    Priority: pi < 0 ? 1 : pi, Pinned: !!t.pinned, Solved: !!t.solved, Hidden: !!t.hidden,
+    FollowUpAt: isoLocal(t.reminderAt), NotifyOnFollowUp: t.reminderAt ? (t.notifyOnFollowUp ?? true) : !!t.notifyOnFollowUp,
+    DueAt: dueAt, NotifyOnDue: !!t.notifyOnDue,
+    CreatedAt: isoLocal(t.createdAt), UpdatedAt: isoLocal(t.updatedAt || t.createdAt),
+    CompletedAt: t.solved ? isoLocal(t.solvedAt) : null, CompletionNote: t.solved ? (t.completionNote || null) : null,
+    AllowDecimals: !!c?.allowDecimals, CurrentValue: c ? Number(c.count) || 0 : 0,
+    GoalValue: c && Number(c.goal) ? Number(c.goal) : null, AutoSolveOnGoal: !!c?.autoSolve,
+    StepSize: c && Number(c.step) ? Number(c.step) : 1, Unit: c?.unit || "",
+    Notes: (t.notes || []).map(n => ({ Id: n.id, Body: n.text, CreatedAt: isoLocal(n.at), UpdatedAt: isoLocal(n.updatedAt || n.at) })),
+    Images: [], CounterHistory: c?.history || [],
   };
 }
 function exportPayload(lists) {
   return {
-    app: "ListFlow", format: 1, exportedAt: new Date().toISOString(),
-    lists: lists.map(l => ({ id: l.id, name: l.name, tasks: sortTasks(tasksOf(l.id)).map(cleanTask) })),
+    Version: 1, ExportedAt: isoLocal(Date.now()),
+    Lists: lists.map(l => ({ Id: l.uuid || l.id, Name: l.name, Type: l.type ?? 0, Tasks: sortTasks(tasksOf(l.id)).map(toDesktopTask) })),
   };
 }
 function exportPdf(l, fileName) {
@@ -1101,51 +1137,100 @@ function toMs(v) {
   if (typeof v === "number") return v < 1e12 ? v * 1000 : v;
   const d = new Date(v); return isNaN(d) ? null : d.getTime();
 }
+// Case-insensitive key lookup so both the desktop app's "Title" and "title" styles work
+function pick(o, ...keys) {
+  if (!o || typeof o !== "object") return undefined;
+  for (const k of keys) if (o[k] !== undefined) return o[k];
+  const lower = {}; for (const k of Object.keys(o)) lower[k.toLowerCase()] = k;
+  for (const k of keys) { const real = lower[k.toLowerCase()]; if (real !== undefined && o[real] !== undefined) return o[real]; }
+  return undefined;
+}
+function normImage(im) {
+  if (typeof im === "string") {
+    if (im.startsWith("data:image")) return im;
+    if (im.length > 200 && /^[A-Za-z0-9+/=\s]+$/.test(im)) return "data:image/png;base64," + im.replace(/\s/g, "");
+    return null;   // a file path on the PC — the website can't read those
+  }
+  if (im && typeof im === "object") {
+    const v = pick(im, "DataUrl", "Data", "Base64", "Content", "Bytes");
+    if (typeof v === "string") return normImage(v);
+  }
+  return null;
+}
 function normTask(t) {
-  if (typeof t === "string") t = { title: t };
-  let pr = String(t.priority ?? t.prio ?? "").toLowerCase();
-  if (!PRIORITIES.includes(pr)) pr = ({ "0": "low", "1": "low", "2": "medium", "3": "high" })[pr] || S.settings.defaultPriority || "medium";
-  const solved = !!(t.solved ?? t.done ?? t.completed ?? t.isSolved ?? t.checked ?? t.complete ?? false);
-  let notes = t.notes ?? t.comments ?? [];
+  if (typeof t === "string") t = { Title: t };
+  let pr = pick(t, "Priority", "prio");
+  if (typeof pr === "number" || /^\d+$/.test(String(pr ?? ""))) pr = PRIORITIES[Math.min(2, Math.max(0, Number(pr)))];
+  pr = String(pr ?? "").toLowerCase();
+  if (!PRIORITIES.includes(pr)) pr = S.settings.defaultPriority || "medium";
+  const solved = !!(pick(t, "Solved", "done", "completed", "isSolved", "checked") ?? false);
+
+  let notes = pick(t, "Notes", "comments") ?? [];
   if (typeof notes === "string") notes = notes ? [notes] : [];
   notes = (Array.isArray(notes) ? notes : []).map(n => typeof n === "string"
-    ? { id: Math.random().toString(36).slice(2, 10), text: n, at: Date.now(), by: "" }
-    : { id: n.id || Math.random().toString(36).slice(2, 10), text: n.text ?? n.body ?? n.note ?? "", at: toMs(n.at ?? n.createdAt ?? n.date) || Date.now(), by: n.by ?? n.author ?? "" })
+    ? { id: newId(), text: n, at: Date.now(), updatedAt: Date.now(), by: "" }
+    : { id: String(pick(n, "Id") || newId()), text: String(pick(n, "Body", "text", "note") ?? ""),
+        at: toMs(pick(n, "CreatedAt", "at", "date")) || Date.now(), updatedAt: toMs(pick(n, "UpdatedAt")) || toMs(pick(n, "CreatedAt", "at")) || Date.now(),
+        by: pick(n, "by", "author") || "" })
     .filter(n => n.text);
+
+  // Counter: desktop uses CurrentValue / GoalValue / StepSize / Unit / AllowDecimals / AutoSolveOnGoal
+  const webC = pick(t, "counter");
+  const goal = pick(t, "GoalValue", "goal");
+  const cur = Number(pick(t, "CurrentValue", "count")) || 0;
+  const history = pick(t, "CounterHistory");
   let counter = null;
-  const c = t.counter;
-  if (c && typeof c === "object" && (c.enabled ?? true)) counter = { enabled: true, count: +c.count || +c.current || +c.value || 0, goal: +c.goal || +c.target || 0, autoSolve: c.autoSolve ?? c.auto_solve ?? S.settings.autoSolveCounters };
-  else if (t.goal != null || t.count != null) counter = { enabled: true, count: +t.count || 0, goal: +t.goal || 0, autoSolve: t.autoSolve ?? S.settings.autoSolveCounters };
-  const rem = toMs(t.reminderAt ?? t.reminder ?? t.followUp ?? t.follow_up ?? t.followUpAt);
+  if (webC && typeof webC === "object") counter = { enabled: true, step: 1, unit: "", allowDecimals: false, history: [], ...webC };
+  else if (goal != null || cur !== 0 || (Array.isArray(history) && history.length)) {
+    counter = {
+      enabled: true, count: cur, goal: Number(goal) || 0,
+      step: Number(pick(t, "StepSize")) || 1, unit: String(pick(t, "Unit") || ""),
+      allowDecimals: !!pick(t, "AllowDecimals"),
+      autoSolve: pick(t, "AutoSolveOnGoal", "autoSolve") ?? S.settings.autoSolveCounters,
+      history: Array.isArray(history) ? history : [],
+    };
+  }
+
+  const rem = toMs(pick(t, "FollowUpAt", "reminderAt", "reminder"));
+  const dueRaw = pick(t, "DueAt", "dueDate", "due");
+  const images = (pick(t, "Images") || []);
+  const imgData = (Array.isArray(images) ? images : []).map(normImage);
   return {
-    srcId: t.id != null ? String(t.id) : null,
-    title: String(t.title ?? t.name ?? t.text ?? t.task ?? "Untitled"),
-    description: String(t.description ?? t.desc ?? t.details ?? t.body ?? ""),
-    solved, pinned: !!(t.pinned ?? t.pin ?? false), priority: pr,
-    dueDate: toYmd(t.dueDate ?? t.due ?? t.due_date ?? t.dueAt),
+    srcId: pick(t, "Id") != null ? String(pick(t, "Id")) : null,
+    title: String(pick(t, "Title", "name", "text") ?? "Untitled"),
+    description: String(pick(t, "Description", "desc", "details") ?? ""),
+    solved, pinned: !!pick(t, "Pinned"), hidden: !!pick(t, "Hidden"), priority: pr,
+    dueDate: toYmd(dueRaw), dueAt: typeof dueRaw === "string" && dueRaw.includes("T") ? dueRaw : null,
+    notifyOnDue: !!pick(t, "NotifyOnDue"),
     reminderAt: rem, reminderFired: rem ? rem < Date.now() : false, reminderBy: rem ? S.user.uid : null,
+    notifyOnFollowUp: !!pick(t, "NotifyOnFollowUp"),
     counter, notes, imageCount: 0,
-    createdAt: toMs(t.createdAt ?? t.created ?? t.created_at) || Date.now(),
-    solvedAt: solved ? (toMs(t.solvedAt ?? t.completedAt) || Date.now()) : null,
-    createdBy: S.user.uid, updatedAt: Date.now(),
+    createdAt: toMs(pick(t, "CreatedAt", "created")) || Date.now(),
+    updatedAt: toMs(pick(t, "UpdatedAt")) || Date.now(),
+    solvedAt: solved ? (toMs(pick(t, "CompletedAt", "solvedAt")) || Date.now()) : null,
+    completionNote: solved ? (pick(t, "CompletionNote", "completionNote") || null) : null,
+    createdBy: S.user.uid,
+    _images: imgData.filter(Boolean),
+    _skippedImages: imgData.filter(x => !x).length,
   };
 }
 function normImport(data) {
-  let lists;
-  if (Array.isArray(data)) {
-    lists = data.length && (data[0]?.tasks || data[0]?.items) ? data : [{ name: "Imported", tasks: data }];
-  } else if (data && Array.isArray(data.lists)) lists = data.lists;
-  else if (data && (Array.isArray(data.tasks) || Array.isArray(data.items))) lists = [data];
-  else if (data && typeof data === "object") {
-    // { "Work": [tasks], "Home": [tasks] }
-    lists = Object.entries(data).filter(([, v]) => Array.isArray(v)).map(([k, v]) => ({ name: k, tasks: v }));
+  let lists = pick(data, "Lists");
+  if (!Array.isArray(lists)) {
+    if (Array.isArray(data)) lists = data.length && pick(data[0], "Tasks", "items") ? data : [{ Name: "Imported", Tasks: data }];
+    else if (data && Array.isArray(pick(data, "Tasks", "items"))) lists = [data];
   }
   if (!lists?.length) throw new Error("No lists found in that file.");
   return lists.map(l => ({
-    srcId: l.id != null ? String(l.id) : null,
-    name: String(l.name ?? l.title ?? "Imported list"),
-    tasks: (l.tasks ?? l.items ?? []).map(normTask),
+    srcId: pick(l, "Id") != null ? String(pick(l, "Id")) : null,
+    name: String(pick(l, "Name", "title") ?? "Imported list"),
+    type: Number(pick(l, "Type")) || 0,
+    tasks: (pick(l, "Tasks", "items") ?? []).map(normTask),
   }));
+}
+async function dataUrlToCompressed(url) {
+  const blob = await (await fetch(url)).blob();
+  return compressImage(blob);
 }
 $("#import-file").onchange = async e => {
   const file = e.target.files[0]; e.target.value = "";
@@ -1162,30 +1247,65 @@ $("#import-file").onchange = async e => {
   if (!mode) return;
   toast("Importing…");
   try {
-    let added = 0, replaced = 0, merged = 0, newLists = 0;
+    let added = 0, replaced = 0, merged = 0, newLists = 0, imgs = 0, skippedImgs = 0;
+    const validId = id => id && !id.includes("/") && id.length <= 200;
     for (const il of lists) {
-      let target = allAccessibleLists().find(x => canEdit(x) && (x.id === il.srcId || x.name.trim().toLowerCase() === il.name.trim().toLowerCase()));
+      const nm = il.name.trim().toLowerCase();
+      const target = allAccessibleLists().find(x => canEdit(x) && (x.id === il.srcId || (il.srcId && x.uuid === il.srcId))) ||
+                     allAccessibleLists().find(x => canEdit(x) && x.name.trim().toLowerCase() === nm);
       let lid = target?.id;
       if (!lid) {
-        const ref = await addDoc(listCol(), { name: il.name, ownerId: S.user.uid, ownerEmail: S.email, ownerName: S.user.displayName || "", sharedEmails: [], roles: {}, createdAt: Date.now() + newLists });
+        const ref = await addDoc(listCol(), { name: il.name, uuid: validId(il.srcId) ? il.srcId : newId(), type: il.type, ownerId: S.user.uid, ownerEmail: S.email, ownerName: S.user.displayName || "", sharedEmails: [], roles: {}, createdAt: Date.now() + newLists });
         lid = ref.id; newLists++;
       }
       const existing = target ? tasksOf(lid) : [];
       const ops = [];
       for (const t of il.tasks) {
-        const { srcId, ...data } = t;
-        const match = existing.find(x => (srcId && x.id === srcId) || (x.title || "").trim().toLowerCase() === data.title.trim().toLowerCase());
-        if (!match) { ops.push(() => setDoc(doc(taskCol(lid)), data)); added++; }
-        else if (mode === "replace") { ops.push(() => setDoc(doc(db, "lists", lid, "tasks", match.id), { ...data, imageCount: match.imageCount || 0, createdAt: match.createdAt || data.createdAt })); replaced++; }
-        else {
-          const have = new Set((match.notes || []).map(n => n.text));
-          const extra = data.notes.filter(n => !have.has(n.text));
-          if (extra.length) { ops.push(() => updateDoc(doc(db, "lists", lid, "tasks", match.id), { notes: [...(match.notes || []), ...extra], updatedAt: Date.now() })); merged++; }
+        const { srcId, _images, _skippedImages, ...data } = t;
+        skippedImgs += _skippedImages;
+        const match = existing.find(x => srcId && x.id === srcId) ||
+                      existing.find(x => (x.title || "").trim().toLowerCase() === data.title.trim().toLowerCase());
+        let writeId = null, writeImages = false;
+        if (!match) {
+          writeId = validId(srcId) ? srcId : newId();
+          data.imageCount = _images.length;
+          ops.push(() => setDoc(doc(db, "lists", lid, "tasks", writeId), data)); added++; writeImages = true;
+        } else if (mode === "replace") {
+          writeId = match.id;
+          const keepImgs = !_images.length;
+          data.imageCount = keepImgs ? (match.imageCount || 0) : _images.length;
+          ops.push(async () => {
+            if (!keepImgs) {
+              const old = await getDocs(query(imgCol(lid), where("taskId", "==", match.id)));
+              await Promise.all(old.docs.map(x => deleteDoc(x.ref)));
+            }
+            await setDoc(doc(db, "lists", lid, "tasks", match.id), data);
+          });
+          replaced++; writeImages = !keepImgs;
+        } else {
+          const haveIds = new Set((match.notes || []).map(n => n.id));
+          const haveTxt = new Set((match.notes || []).map(n => n.text));
+          const extra = data.notes.filter(n => !haveIds.has(n.id) && !haveTxt.has(n.text));
+          const patch = {};
+          if (extra.length) patch.notes = [...(match.notes || []), ...extra];
+          if (!match.description && data.description) patch.description = data.description;
+          if (!match.completionNote && data.completionNote) patch.completionNote = data.completionNote;
+          if (Object.keys(patch).length) { patch.updatedAt = Date.now(); ops.push(() => updateDoc(doc(db, "lists", lid, "tasks", match.id), patch)); merged++; }
+        }
+        if (writeImages && _images.length) {
+          const tid = writeId;
+          ops.push(async () => {
+            for (const url of _images) {
+              try { await addDoc(imgCol(lid), { taskId: tid, data: await dataUrlToCompressed(url), addedAt: Date.now(), addedBy: S.user.uid }); imgs++; }
+              catch (_) { skippedImgs++; }
+            }
+          });
         }
       }
       for (let i = 0; i < ops.length; i += 20) await Promise.all(ops.slice(i, i + 20).map(f => f()));
     }
-    toast(`Import done: ${added} added${replaced ? `, ${replaced} replaced` : ""}${merged ? `, ${merged} merged` : ""}${newLists ? ` · ${newLists} new list${newLists === 1 ? "" : "s"}` : ""}.`, { ms: 7000 });
+    toast(`Import done: ${added} added${replaced ? `, ${replaced} replaced` : ""}${merged ? `, ${merged} merged` : ""}${newLists ? ` · ${newLists} new list${newLists === 1 ? "" : "s"}` : ""}${imgs ? ` · ${imgs} image${imgs === 1 ? "" : "s"}` : ""}.`, { ms: 8000 });
+    if (skippedImgs) toast(`${skippedImgs} image${skippedImgs === 1 ? "" : "s"} couldn't be imported (the file only had a PC file path, not the picture itself).`, { error: true, ms: 9000 });
   } catch (err) { fail(err, "Import failed"); }
 };
 
