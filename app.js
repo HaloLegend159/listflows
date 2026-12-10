@@ -412,8 +412,6 @@ function applyListChanges(snap, map) {
 function syncTaskSubs() {
   for (const l of allAccessibleLists()) {
     if (S.taskUnsubs.has(l.id)) continue;
-    // A list created a moment ago may not be confirmed yet; wait briefly, but never more than ~3s
-    if (l._pending) { if (!l._pendingSince) l._pendingSince = Date.now(); if (Date.now() - l._pendingSince < 3000) { setTimeout(syncTaskSubs, 600); continue; } }
     const lid = l.id;
     if (!S.tasks.has(lid)) S.tasks.set(lid, new Map());
     S.taskUnsubs.set(lid, onSnapshot(taskCol(lid), snap => {
@@ -432,8 +430,11 @@ function syncTaskSubs() {
       S.taskUnsubs.delete(lid);
       // If we still have access to the list, try again (covers brand-new lists and just-accepted shares)
       const tries = (S.retries.get(lid) || 0) + 1;
-      if (listById(lid) && tries <= 6) { S.retries.set(lid, tries); setTimeout(syncTaskSubs, 800 * tries); }
-      else { dropTasks(lid); renderAll(); }
+      if (listById(lid) && tries <= 10) { S.retries.set(lid, tries); setTimeout(syncTaskSubs, Math.min(500 * tries, 4000)); }
+      else {
+        if (listById(lid)) toast(`Couldn't load tasks for “${listById(lid).name}” (${e.code || "error"}). Try reloading the page.`, { error: true, ms: 9000 });
+        dropTasks(lid); renderAll();
+      }
     }));
   }
 }
@@ -819,13 +820,20 @@ function patchTask(lid, tid, patch) {
   return updateDoc(taskRef(lid, tid), { ...patch, updatedAt: Date.now() }).catch(err => fail(err, "Couldn't save"));
 }
 async function quickAdd(lid, title, extra = {}) {
-  const now = Date.now();
-  await setDoc(taskRef(lid, newId()), {
+  const now = Date.now(), id = newId();
+  const data = {
     title, description: "", solved: false, pinned: false, priority: S.settings.defaultPriority || "medium",
     dueDate: null, dueAt: null, reminderAt: null, reminderFired: false, reminderBy: null, notifyOnFollowUp: false, notifyOnDue: false,
     counter: null, notes: [], imageCount: 0, completionNote: null, hidden: false,
     solvedAt: null, createdAt: now, updatedAt: now, createdBy: S.user.uid, ...extra,
-  });
+  };
+  // Show it right away; the live listener takes over as soon as Firebase answers
+  if (!S.tasks.has(lid)) S.tasks.set(lid, new Map());
+  S.tasks.get(lid).set(id, { id, ...data });
+  if (!S.taskUnsubs.has(lid)) syncTaskSubs();
+  renderAll();
+  try { await setDoc(taskRef(lid, id), data); }
+  catch (err) { S.tasks.get(lid)?.delete(id); renderAll(); throw err; }
 }
 async function toggleSolved(lid, t) {
   const solved = !t.solved;
