@@ -1,1357 +1,1005 @@
-// Spruced List (sprucedlist.online) — app.js
-// GitHub Pages + Firebase (Auth + Firestore). Private lists per user, shared lists by email.
+(() => {
+  const BUNGIE = 'https://www.bungie.net';
+  const $ = (s) => document.querySelector(s);
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {
-  getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  signOut, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, sendEmailVerification
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {
-  getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs,
-  onSnapshot, query, where
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js";
+  const state = {
+    index: [],
+    weapon: null,   // loaded weapon file
+    mode: 'all',
+    picks: [],      // one perk index per column, or null
+    colOf: [],      // perk index -> column index
+    colStart: [],   // column index -> first perk index
+    avail: null,    // perks this copy of the gun has (from the inventory page), per column
+    iid: null,      // which owned copy this is, when opened from the inventory page
+    onlyAvail: true,
+    rs: null,       // RollScore context for "best possible"
+  };
 
-const VERSION = "1.0.0";
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
+  // ---------- Loading ----------
 
-/* =========================================================
-   Helpers
-   ========================================================= */
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
-const pad = n => String(n).padStart(2, "0");
-const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const todayStr = () => ymd(new Date());
-const PRIORITIES = ["low", "medium", "high"];   // desktop app: 0 = Low, 1 = Medium, 2 = High
-const newId = () => (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); }));
-function isoLocal(ms) {
-  if (ms == null || ms === "") return null;
-  const d = new Date(ms); if (isNaN(d)) return null;
-  const off = -d.getTimezoneOffset(), a = Math.abs(off);
-  return `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}${off >= 0 ? "+" : "-"}${pad(a / 60 | 0)}:${pad(a % 60)}`;
-}
-function fmtNum(n, decimals) { n = Number(n) || 0; return decimals ? String(Math.round(n * 100) / 100) : String(Math.round(n)); }
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function fmtDue(s) {
-  const [y, m, d] = s.split("-").map(Number);
-  if (!y || !m || !d) return s;
-  const t = todayStr();
-  if (s === t) return "today";
-  const tm = new Date(); tm.setDate(tm.getDate() + 1);
-  if (s === ymd(tm)) return "tomorrow";
-  return `${MONTHS[m - 1]} ${d}${y !== new Date().getFullYear() ? ", " + y : ""}`;
-}
-function fmtDateTime(ms) {
-  const d = new Date(ms);
-  if (isNaN(d)) return "";
-  let h = d.getHours(); const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${h}:${pad(d.getMinutes())} ${ap}`;
-}
-function safeName(s) { return (s || "listflow").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "listflow"; }
-function download(name, text, mime = "application/json") {
-  const blob = new Blob([text], { type: mime });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-}
-const pinSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 3l5 5-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z"/></svg>`;
-const shareSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.5 3.3-5.5 6.5-5.5s5.9 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17.5 14.5c2.2.3 3.6 2 4 4.5"/></svg>`;
-
-/* =========================================================
-   State
-   ========================================================= */
-const DEFAULT_SETTINGS = {
-  defaultPriority: "medium",
-  showSolved: false,
-  showPriorityLabels: true,
-  notifyCompleted: false,
-  dailySummary: false,
-  autoSolveCounters: true,
-  confetti: true,
-};
-const S = {
-  user: null, email: "",
-  myLists: new Map(), sharedLists: new Map(),
-  tasks: new Map(),          // listId -> Map(taskId -> task)
-  taskUnsubs: new Map(),     // listId -> unsubscribe
-  unsubs: [],
-  settings: { ...DEFAULT_SETTINGS },
-  view: { type: "today" },
-  filter: "unsolved", search: "",
-  firedLocal: new Set(),
-  loaded: new Set(),
-  retries: new Map(),
-  sharedSubscribed: false,
-};
-const listById = id => S.myLists.get(id) || S.sharedLists.get(id);
-const isOwner = l => !!l && l.ownerId === S.user?.uid;
-const canEdit = l => !!l && (isOwner(l) || (l.roles || {})[S.email] === "edit");
-const tasksOf = id => [...(S.tasks.get(id)?.values() || [])];
-const listCol = () => collection(db, "lists");
-const taskCol = lid => collection(db, "lists", lid, "tasks");
-const imgCol = lid => collection(db, "lists", lid, "images");
-const sortLists = m => [...m.values()].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-const sortTasks = arr => arr.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (a.createdAt || 0) - (b.createdAt || 0));
-const allAccessibleLists = () => [...sortLists(S.myLists), ...sortLists(S.sharedLists)];
-
-/* =========================================================
-   Toasts, notifications, confetti
-   ========================================================= */
-function toast(msg, opts = {}) {
-  const t = document.createElement("div");
-  t.className = "toast" + (opts.error ? " err" : "") + (opts.onClick ? " click" : "");
-  t.textContent = msg;
-  if (opts.onClick) t.onclick = () => { opts.onClick(); t.remove(); };
-  $("#toasts").appendChild(t);
-  setTimeout(() => t.remove(), opts.ms || 4000);
-}
-function fail(e, what = "Something went wrong") {
-  console.error(e);
-  const code = e?.code || "";
-  toast(code === "permission-denied" ? `${what}: you don't have permission.` : `${what}${e?.message ? ": " + e.message : ""}`, { error: true, ms: 6000 });
-}
-function notify(title, body, onClick) {
-  toast(`${title}${body ? " — " + body : ""}`, { onClick, ms: 8000 });
-  if ("Notification" in window && Notification.permission === "granted") {
+  async function init() {
     try {
-      const n = new Notification(title, { body });
-      n.onclick = () => { window.focus(); onClick && onClick(); n.close(); };
-    } catch (_) { /* some mobile browsers only allow service-worker notifications */ }
+      const res = await fetch('/data/index.json', { cache: 'no-cache' });
+      if (!res.ok) throw new Error(res.status);
+      state.index = await res.json();
+      $('#status').textContent = '';
+      renderHome();
+    } catch {
+      $('#popular').hidden = true;
+      $('#home-load').hidden = true;
+      $('#status').textContent =
+        'No weapon data yet. Open the repo\'s Actions tab, run "Update roll data", then reload this page.';
+      return;
+    }
+    fetch('/data/meta.json').then(r => r.json()).then(m => {
+      const d = new Date(m.builtAt);
+      $('#meta').textContent = `Data updated ${d.toLocaleDateString()} · ${m.wishlistRolls.toLocaleString()} community rolls` +
+        (m.usageLoadouts ? ` · ${m.usageLoadouts.toLocaleString()} weapons seen in real matches` : '');
+    }).catch(() => {});
+    readHash();
   }
-}
-function confetti() {
-  if (!S.settings.confetti) return;
-  const c = $("#confetti"), ctx = c.getContext("2d");
-  c.width = innerWidth; c.height = innerHeight;
-  const colors = ["#4f8ff7", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#ec4899", "#facc15"];
-  const ps = Array.from({ length: 170 }, () => ({
-    x: innerWidth / 2 + (Math.random() - .5) * 240, y: innerHeight * .4,
-    vx: (Math.random() - .5) * 16, vy: -Math.random() * 15 - 5,
-    r: Math.random() * 7 + 5, c: colors[Math.random() * colors.length | 0],
-    rot: Math.random() * 6, vr: (Math.random() - .5) * .35,
-  }));
-  const start = performance.now(), dur = 2600;
-  (function frame(t) {
-    const el = t - start;
-    ctx.clearRect(0, 0, c.width, c.height);
-    for (const p of ps) {
-      p.vy += .38; p.vx *= .99; p.x += p.vx; p.y += p.vy; p.rot += p.vr;
-      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
-      ctx.globalAlpha = Math.max(0, 1 - el / dur); ctx.fillStyle = p.c;
-      ctx.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); ctx.restore();
-    }
-    if (el < dur) requestAnimationFrame(frame); else ctx.clearRect(0, 0, c.width, c.height);
-  })(start);
-}
 
-/* =========================================================
-   Modals & menus
-   ========================================================= */
-function openModal(html, { cls = "", onRequestClose } = {}) {
-  closeMenu();
-  const wrap = document.createElement("div");
-  wrap.className = "modal-backdrop";
-  wrap.innerHTML = `<div class="modal ${cls}">${html}</div>`;
-  $("#modal-root").appendChild(wrap);
-  const el = wrap.querySelector(".modal");
-  const close = () => { wrap.remove(); document.removeEventListener("keydown", kd, true); };
-  const req = () => onRequestClose ? onRequestClose() : close();
-  const kd = e => {
-    if (e.key === "Escape" && $("#modal-root").lastElementChild === wrap) { e.stopPropagation(); req(); }
+  // First page: the guns seen most in sampled matches, as shortcuts
+  function renderHome() {
+    const top = state.index.filter(w => w.u && w.u[0] > 0).sort((x, y) => y.u[0] - x.u[0]).slice(0, 12);
+    if (!top.length) return;
+    $('#pop-list').innerHTML = top.map((w, i) =>
+      `<li><a href="/w/${encodeURIComponent(w.id)}/">` +
+      (w.icon ? `<img src="${BUNGIE + w.icon}" alt="" loading="lazy" width="44" height="44">` : '<span></span>') +
+      `<span><span class="pn">${esc(w.name)}</span><br><span class="pt">${esc(w.type)}</span></span>` +
+      `<span class="pr">#${i + 1}</span></a></li>`).join('');
+    $('#home-load').hidden = true;
+    $('#popular').hidden = false;
+
+    // The most used gun of each weapon type
+    const best = new Map();
+    for (const w of state.index) if (w.u?.[0] && (!best.has(w.type) || w.u[0] > best.get(w.type).u[0])) best.set(w.type, w);
+    const types = [...best.keys()].sort();
+    $('#type-list').innerHTML = types.map(t => {
+      const w = best.get(t);
+      return `<li><span>${esc(t)}</span><a href="/w/${encodeURIComponent(w.id)}/">${esc(w.name)}</a></li>`;
+    }).join('');
+    $('#by-type').hidden = !types.length;
+
+    renderBrowse();
+
+    // Banner art for the top of the page: the most used gun's in-game screenshot
+    fetch(`/data/w/${encodeURIComponent(top[0].id)}.json`).then(r => (r.ok ? r.json() : null)).then(w => {
+      if (w?.screenshot) $('#empty').style.setProperty('--shot', `url("${BUNGIE + w.screenshot}")`);
+    }).catch(() => {});
+  }
+
+  // ---------- Find a weapon: vault-style filters over every gun ----------
+  const ORDER = {
+    s: ['Kinetic', 'Energy', 'Power'],
+    e: ['Kinetic', 'Arc', 'Solar', 'Void', 'Stasis', 'Strand'],
+    a: ['Primary', 'Special', 'Heavy'],
   };
-  document.addEventListener("keydown", kd, true);
-  let downOnBackdrop = false;
-  wrap.addEventListener("mousedown", e => { downOnBackdrop = e.target === wrap; });
-  wrap.addEventListener("click", e => { if (e.target === wrap && downOnBackdrop) req(); });
-  return { el, close };
-}
-function promptModal(title, value = "", ok = "Save", placeholder = "") {
-  return new Promise(res => {
-    const m = openModal(`<div class="modal-pad"><h2>${esc(title)}</h2>
-      <input class="field" id="pm-in" value="${esc(value)}" placeholder="${esc(placeholder)}" maxlength="120">
-      <div class="modal-actions"><button class="btn" id="pm-c">Cancel</button><button class="btn primary" id="pm-ok">${esc(ok)}</button></div></div>`,
-      { onRequestClose: () => { m.close(); res(null); } });
-    const inp = $("#pm-in", m.el);
-    setTimeout(() => { inp.focus(); inp.select(); }, 30);
-    const done = () => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } m.close(); res(v); };
-    $("#pm-ok", m.el).onclick = done;
-    $("#pm-c", m.el).onclick = () => { m.close(); res(null); };
-    inp.onkeydown = e => { if (e.key === "Enter") done(); };
-  });
-}
-function choiceModal(title, msg, buttons) {
-  // buttons: [{label, value, cls}]
-  return new Promise(res => {
-    const m = openModal(`<div class="modal-pad"><h2>${esc(title)}</h2><p>${msg}</p>
-      <div class="modal-actions">${buttons.map((b, i) => `<button class="btn ${b.cls || ""}" data-i="${i}">${esc(b.label)}</button>`).join("")}</div></div>`,
-      { onRequestClose: () => { m.close(); res(null); } });
-    $$("[data-i]", m.el).forEach(b => b.onclick = () => { m.close(); res(buttons[+b.dataset.i].value); });
-  });
-}
-const confirmModal = (title, msg, ok = "Delete", cls = "danger-solid") =>
-  choiceModal(title, msg, [{ label: "Cancel", value: false }, { label: ok, value: true, cls }]);
+  const browse = { s: '', e: '', a: '', shown: 24 };
+  const BROWSE_KEY = 'rs-browse';
 
-let menuEl = null;
-function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; document.removeEventListener("mousedown", menuOutside, true); } }
-function menuOutside(e) { if (menuEl && !menuEl.contains(e.target)) closeMenu(); }
-function showMenu(anchor, items) {
-  closeMenu();
-  const m = document.createElement("div");
-  m.className = "menu";
-  m.innerHTML = items.map((it, i) => it === "-" ? `<div class="menu-sep"></div>` :
-    `<button data-i="${i}" class="${it.danger ? "danger" : ""}">${esc(it.label)}</button>`).join("");
-  document.body.appendChild(m);
-  const r = anchor.getBoundingClientRect();
-  let top = r.bottom + 4, left = r.right - m.offsetWidth;
-  if (top + m.offsetHeight > innerHeight - 8) top = r.top - m.offsetHeight - 4;
-  m.style.top = Math.max(8, top) + "px"; m.style.left = Math.max(8, left) + "px";
-  m.addEventListener("click", e => {
-    const b = e.target.closest("button[data-i]"); if (!b) return;
-    closeMenu(); items[+b.dataset.i].onClick();
-  });
-  menuEl = m;
-  setTimeout(() => document.addEventListener("mousedown", menuOutside, true));
-}
+  function renderBrowse() {
+    const all = state.index;
+    if (!all.some(w => w.s || w.e || w.a)) return; // older data without these fields
+    try { Object.assign(browse, JSON.parse(localStorage.getItem(BROWSE_KEY)) || {}, { shown: 24 }); } catch {}
+    $('#browse').hidden = false;
 
-/* =========================================================
-   Auth
-   ========================================================= */
-let authMode = "signin";
-function showAuth() {
-  $("#app").classList.add("hidden");
-  $("#auth").classList.remove("hidden");
-}
-function authError(e) {
-  const map = {
-    "auth/invalid-credential": "Wrong email or password.",
-    "auth/wrong-password": "Wrong email or password.",
-    "auth/user-not-found": "No account with that email.",
-    "auth/email-already-in-use": "That email already has an account. Sign in instead.",
-    "auth/weak-password": "Password must be at least 6 characters.",
-    "auth/invalid-email": "That email doesn't look right.",
-    "auth/popup-closed-by-user": "",
-    "auth/cancelled-popup-request": "",
-    "auth/unauthorized-domain": "This domain isn't authorized in Firebase (Authentication → Settings → Authorized domains).",
-    "auth/operation-not-allowed": "That sign-in method isn't enabled in Firebase.",
-    "auth/too-many-requests": "Too many attempts. Try again in a few minutes.",
-  };
-  $("#auth-err").textContent = map[e.code] ?? (e.message || "Sign-in failed.");
-}
-$("#auth-toggle").onclick = () => {
-  authMode = authMode === "signin" ? "signup" : "signin";
-  $("#auth-submit").textContent = authMode === "signin" ? "Sign in" : "Create account";
-  $("#auth-toggle").textContent = authMode === "signin" ? "Create an account" : "I already have an account";
-  $("#auth-pass").autocomplete = authMode === "signin" ? "current-password" : "new-password";
-  $("#auth-err").textContent = "";
-};
-$("#auth-form").onsubmit = async e => {
-  e.preventDefault();
-  $("#auth-err").textContent = "";
-  const email = $("#auth-email").value.trim(), pass = $("#auth-pass").value;
-  try {
-    if (authMode === "signin") await signInWithEmailAndPassword(auth, email, pass);
-    else {
-      const cred = await createUserWithEmailAndPassword(auth, email, pass);
-      try { await sendEmailVerification(cred.user); } catch (_) { }
-      toast("Account created. Check your email for a verification link (needed to see lists shared with you).", { ms: 8000 });
+    // Filter chips, only for values that exist in the data
+    for (const f of ['s', 'e', 'a']) {
+      const g = document.querySelector(`.b-group[data-f="${f}"]`);
+      const have = new Set(all.map(w => w[f]).filter(Boolean));
+      const vals = ORDER[f].filter(v => have.has(v));
+      g.querySelectorAll('button').forEach(b => b.remove());
+      g.insertAdjacentHTML('beforeend', vals.map(v =>
+        `<button type="button" class="b-chip" data-v="${esc(v)}"${f === 'e' ? ` data-el="${esc(v)}"` : ''} aria-pressed="false">${esc(v)}</button>`).join(''));
+      g.hidden = !vals.length;
+      g.onclick = e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        browse[f] = browse[f] === b.dataset.v ? '' : b.dataset.v;
+        browse.shown = 24;
+        drawBrowse();
+      };
     }
-  } catch (err) { authError(err); }
-};
-$("#auth-google").onclick = async () => {
-  $("#auth-err").textContent = "";
-  try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (err) { authError(err); }
-};
-$("#auth-forgot").onclick = async () => {
-  const email = $("#auth-email").value.trim();
-  if (!email) { $("#auth-err").textContent = "Type your email above first."; return; }
-  try { await sendPasswordResetEmail(auth, email); $("#auth-err").textContent = ""; toast("Password reset email sent."); }
-  catch (err) { authError(err); }
-};
+    const fill = (sel, vals, label) => {
+      const cur = sel.value;
+      sel.innerHTML = `<option value="">${label}</option>` + vals.map(v => `<option ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
+    };
+    fill($('#b-type'), [...new Set(all.map(w => w.type))].sort(), 'All types');
+    $('#b-type').value = browse.type || '';
+    $('#b-sort').value = browse.sort || 'all';
+    ['#b-type', '#b-frame', '#b-sort'].forEach(s => $(s).onchange = () => { browse.shown = 24; drawBrowse(); });
+    $('#b-clear').onclick = () => {
+      Object.assign(browse, { s: '', e: '', a: '', shown: 24 });
+      $('#b-type').value = ''; $('#b-frame').value = '';
+      drawBrowse();
+    };
+    $('#b-more').onclick = () => { browse.shown += 48; drawBrowse(); };
+    drawBrowse();
+  }
 
-onAuthStateChanged(auth, user => {
-  stopAll();
-  if (!user) { S.user = null; showAuth(); return; }
-  S.user = user;
-  S.email = (user.email || "").toLowerCase();
-  $("#auth").classList.add("hidden");
-  $("#app").classList.remove("hidden");
-  start();
-});
+  function drawBrowse() {
+    const all = state.index;
+    browse.type = $('#b-type').value;
+    browse.sort = $('#b-sort').value;
+    // Frames depend on the other filters, so the list only offers ones that can match
+    const pre = all.filter(w => (!browse.s || w.s === browse.s) && (!browse.e || w.e === browse.e) &&
+      (!browse.a || w.a === browse.a) && (!browse.type || w.type === browse.type));
+    const frames = [...new Set(pre.map(w => w.f).filter(Boolean))].sort();
+    const fSel = $('#b-frame');
+    const curFrame = frames.includes(fSel.value) ? fSel.value : (frames.includes(browse.frame) ? browse.frame : '');
+    fSel.innerHTML = '<option value="">All frames</option>' + frames.map(v => `<option ${v === curFrame ? 'selected' : ''}>${esc(v)}</option>`).join('');
+    browse.frame = curFrame;
+    try { localStorage.setItem(BROWSE_KEY, JSON.stringify({ s: browse.s, e: browse.e, a: browse.a, type: browse.type, frame: browse.frame, sort: browse.sort })); } catch {}
 
-function stopAll() {
-  S.unsubs.forEach(u => u()); S.unsubs = [];
-  S.taskUnsubs.forEach(u => u()); S.taskUnsubs.clear();
-  S.myLists.clear(); S.sharedLists.clear(); S.tasks.clear(); S.loaded.clear(); S.retries.clear();
-  S.sharedSubscribed = false;
-  S.view = { type: "today" }; mountedKey = null;
-  closeMenu(); $("#modal-root").innerHTML = "";
-}
+    document.querySelectorAll('.b-group').forEach(g => g.querySelectorAll('button').forEach(b =>
+      b.setAttribute('aria-pressed', String(browse[g.dataset.f] === b.dataset.v))));
 
-/* =========================================================
-   Data subscriptions
-   ========================================================= */
-function start() {
-  const uref = doc(db, "users", S.user.uid);
-  setDoc(uref, { email: S.email, name: S.user.displayName || "", lastSeen: Date.now() }, { merge: true }).catch(console.error);
-  S.unsubs.push(onSnapshot(uref, snap => {
-    const prev = JSON.stringify(S.settings);
-    S.settings = { ...DEFAULT_SETTINGS, ...(snap.data()?.settings || {}) };
-    if (JSON.stringify(S.settings) !== prev) renderAll();
-  }, console.error));
+    const rows = pre.filter(w => !curFrame || w.f === curFrame);
+    const ui = { all: 0, pve: 1, pvp: 2 }[browse.sort];
+    const use = w => (ui === undefined ? 0 : w.u?.[ui] || 0);
+    if (browse.sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name));
+    else if (browse.sort === 'rolls') rows.sort((a, b) => (b.n || 0) - (a.n || 0) || a.name.localeCompare(b.name));
+    else rows.sort((a, b) => use(b) - use(a) || (b.n || 0) - (a.n || 0) || a.name.localeCompare(b.name));
 
-  S.unsubs.push(onSnapshot(query(listCol(), where("ownerId", "==", S.user.uid)), { includeMetadataChanges: true }, snap => {
-    applyListChanges(snap, S.myLists);
-  }, e => fail(e, "Couldn't load your lists")));
+    const how = { all: 'ranked by how often players use them', pve: 'ranked by PvE use', pvp: 'ranked by PvP use', rolls: 'ranked by recommended rolls', name: 'A to Z' }[browse.sort];
+    $('#b-count').textContent = rows.length
+      ? `${rows.length.toLocaleString()} ${rows.length === 1 ? 'weapon matches' : 'weapons match'}, ${how}.` : 'No weapons match these filters.';
+    const ranked = ui !== undefined;
+    $('#b-list').innerHTML = rows.slice(0, browse.shown).map((w, i) => {
+      const meta = [w.type, w.f].filter(Boolean).join(' · ');
+      const tags = [w.e && `<span class="b-el" data-el="${esc(w.e)}">${esc(w.e)}</span>`, w.a && `<span>${esc(w.a)}</span>`].filter(Boolean).join('');
+      const right = ranked ? (use(w) ? `#${i + 1}` : '') : browse.sort === 'rolls' && w.n ? `${w.n} rolls` : '';
+      return `<li><a href="/w/${encodeURIComponent(w.id)}/">` +
+        (w.icon ? `<img src="${BUNGIE + w.icon}" alt="" loading="lazy" width="44" height="44">` : '<span></span>') +
+        `<span class="b-main"><span class="pn">${esc(w.name)}</span><span class="pt">${esc(meta)}</span><span class="b-tags">${tags}</span></span>` +
+        `<span class="pr">${right}</span></a></li>`;
+    }).join('');
+    $('#b-more').hidden = rows.length <= browse.shown;
+    $('#b-more').textContent = `Show more (${(rows.length - browse.shown).toLocaleString()} left)`;
+  }
 
-  subscribeShared();
-  S.filter = S.settings.showSolved ? "all" : "unsolved";
-  renderAll();
-}
-function subscribeShared() {
-  if (S.sharedSubscribed || !S.user.emailVerified) { renderSidebar(); return; }
-  S.sharedSubscribed = true;
-  S.unsubs.push(onSnapshot(query(listCol(), where("sharedEmails", "array-contains", S.email)), { includeMetadataChanges: true }, snap => {
-    applyListChanges(snap, S.sharedLists);
-  }, e => { console.error(e); S.sharedSubscribed = false; }));
-}
-function applyListChanges(snap, map) {
-  snap.docChanges().forEach(ch => {
-    const id = ch.doc.id;
-    if (ch.type === "removed") {
-      map.delete(id);
-      if (!listById(id)) dropTasks(id);
-    } else {
-      // _pending = the list was just created here and Firebase hasn't confirmed it yet
-      map.set(id, { id, ...ch.doc.data(), _pending: ch.doc.metadata.hasPendingWrites });
+  async function loadWeapon(id, picksFromUrl, availFromUrl) {
+    $('#w-skel').hidden = !$('#weapon').hidden; // placeholder until the first weapon shows
+    const res = await fetch(`/data/w/${encodeURIComponent(id)}.json`);
+    if (!res.ok) { $('#w-skel').hidden = true; $('#status').textContent = `Couldn't load that weapon (${res.status}).`; return; }
+    const w = await res.json();
+    state.weapon = w;
+    state.colOf = [];
+    state.colStart = [];
+    w.columns.forEach((c, ci) => {
+      state.colStart.push(state.colOf.length);
+      c.perks.forEach(() => state.colOf.push(ci));
+    });
+    state.picks = w.columns.map((_, ci) => {
+      const p = picksFromUrl?.[ci];
+      return Number.isInteger(p) && state.colOf[p] === ci ? p : null;
+    });
+    state.avail = availFromUrl
+      ? w.columns.map((_, ci) => (availFromUrl[ci] || []).filter(p => Number.isInteger(p) && state.colOf[p] === ci))
+      : null;
+    if (state.avail && !state.avail.some(a => a.length)) state.avail = null;
+    state.rs = window.RollScore ? RollScore.prepare(w) : null;
+    $('#empty').hidden = true;
+    $('#w-skel').hidden = true;
+    $('#weapon').hidden = false;
+    $('#w-icon').src = w.icon ? BUNGIE + w.icon : '';
+    $('#w-icon').hidden = !w.icon;
+    // The gun's in-game screenshot behind its name
+    $('.weapon-head').style.setProperty('--shot', w.screenshot ? `url("${BUNGIE + w.screenshot}")` : 'none');
+    $('#w-name').innerHTML = esc(w.name) + (window.RollFavs ? ' ' + RollFavs.button(w.id, w.name) : '');
+    document.title = `${w.name} · D2 Roll Check`;
+    render();
+  }
+
+  // ---------- Scoring ----------
+
+  function stats() {
+    const { rolls, weights } = state.weapon.modes[state.mode];
+    const freq = new Map();
+    rolls.forEach((r, i) => r.forEach(p => freq.set(p, (freq.get(p) || 0) + weights[i])));
+    let start = 0;
+    const colMax = state.weapon.columns.map(col => {
+      let m = 0;
+      col.perks.forEach((_, j) => { m = Math.max(m, freq.get(start + j) || 0); });
+      start += col.perks.length;
+      return m;
+    });
+    return { rolls, weights, freq, colMax };
+  }
+
+  // Does this roll agree with the perks picked in every column except skipCol?
+  // A roll that says nothing about a column (e.g. traits only) agrees with any pick there.
+  function compatible(roll, skipCol) {
+    for (let ci = 0; ci < state.picks.length; ci++) {
+      const p = state.picks[ci];
+      if (p === null || ci === skipCol) continue;
+      let hasCol = false, hasPick = false;
+      for (const x of roll) {
+        if (state.colOf[x] === ci) { hasCol = true; if (x === p) hasPick = true; }
+      }
+      if (hasCol && !hasPick) return false;
     }
-  });
-  syncTaskSubs();
-  renderAll();
-}
-function syncTaskSubs() {
-  for (const l of allAccessibleLists()) {
-    if (S.taskUnsubs.has(l.id) || l._pending) continue;   // wait until the list is saved on the server
-    const lid = l.id;
-    if (!S.tasks.has(lid)) S.tasks.set(lid, new Map());
-    S.taskUnsubs.set(lid, onSnapshot(taskCol(lid), snap => {
-      const m = S.tasks.get(lid) || new Map();
-      snap.docChanges().forEach(ch => {
-        if (ch.type === "removed") m.delete(ch.doc.id);
-        else m.set(ch.doc.id, { id: ch.doc.id, ...ch.doc.data() });
+    return true;
+  }
+
+  // Perk popularity for one column, counting only rolls that go with the other picks.
+  function colStats(s, ci) {
+    const start = state.colStart[ci];
+    const end = start + state.weapon.columns[ci].perks.length;
+    const others = state.picks.some((p, c) => p !== null && c !== ci);
+    if (others) {
+      const freq = new Map();
+      let n = 0, max = 0;
+      s.rolls.forEach((roll, k) => {
+        if (!compatible(roll, ci)) return;
+        let counted = false;
+        for (const x of roll) {
+          if (x >= start && x < end) { freq.set(x, (freq.get(x) || 0) + s.weights[k]); counted = true; }
+        }
+        if (counted) n++;
       });
-      S.tasks.set(lid, m);
-      S.loaded.add(lid);
-      S.retries.delete(lid);
-      renderAll();
-      checkReminders();
-    }, e => {
-      console.warn("tasks listener closed", lid, e.code);
-      S.taskUnsubs.delete(lid);
-      // If we still have access to the list, try again (covers brand-new lists and just-accepted shares)
-      const tries = (S.retries.get(lid) || 0) + 1;
-      if (listById(lid) && tries <= 6) { S.retries.set(lid, tries); setTimeout(syncTaskSubs, 800 * tries); }
-      else { dropTasks(lid); renderAll(); }
+      if (n) {
+        freq.forEach(v => { if (v > max) max = v; });
+        return { freq, max, paired: true, unpaired: false };
+      }
+    }
+    const freq = new Map();
+    for (let x = start; x < end; x++) if (s.freq.get(x)) freq.set(x, s.freq.get(x));
+    // "unpaired": other perks are picked, but no recommended roll pairs anything here with them
+    return { freq, max: s.colMax[ci], paired: false, unpaired: others };
+  }
+
+  // Most common trait-column combinations
+  function topCombos(s) {
+    const traitCols = state.weapon.columns.map((c, ci) => (c.weight >= 3 ? ci : -1)).filter(ci => ci >= 0);
+    if (traitCols.length < 2) return [];
+    const map = new Map();
+    s.rolls.forEach((roll, k) => {
+      const byCol = traitCols.map(ci => roll.filter(x => state.colOf[x] === ci));
+      if (byCol.some(a => a.length !== 1)) return;
+      const key = byCol.map(a => a[0]).join('-');
+      map.set(key, (map.get(key) || 0) + s.weights[k]);
+    });
+    return [...map].sort((a, b) => b[1] - a[1]).slice(0, 6)
+      .map(([k, w]) => ({ perks: k.split('-').map(Number), w }));
+  }
+
+  // Which traits show up alongside perk i
+  function partners(i, s) {
+    const cols = state.weapon.columns;
+    const own = state.colOf[i];
+    const target = cols.map((c, ci) => (c.weight >= 3 && ci !== own ? ci : -1)).filter(ci => ci >= 0);
+    if (!target.length) return [];
+    const f = new Map();
+    let tot = 0;
+    s.rolls.forEach((roll, k) => {
+      if (!roll.includes(i)) return;
+      tot += s.weights[k];
+      roll.forEach(x => { if (target.includes(state.colOf[x])) f.set(x, (f.get(x) || 0) + s.weights[k]); });
+    });
+    return [...f].sort((a, b) => b[1] - a[1]).slice(0, 3)
+      .map(([x, v]) => ({ name: perkByIndex(x).name, pct: Math.round((100 * v) / tot) }));
+  }
+
+  // Real-world usage: how often each picked perk shows up on copies seen in matches,
+  // compared with the most-used perk in its column. null when there isn't enough data.
+  const MIN_USAGE = 30;
+  function usageRatio(w, colStart, usage, picks) {
+    if (!usage || usage.n < MIN_USAGE) return null;
+    let wSum = 0, wScore = 0;
+    w.columns.forEach((col, ci) => {
+      const p = picks[ci];
+      if (p === null || p === undefined) return;
+      let max = 0;
+      for (let j = 0; j < col.perks.length; j++) max = Math.max(max, usage.perks[colStart[ci] + j] || 0);
+      if (!max) return;
+      wSum += col.weight; wScore += col.weight * (usage.perks[p] || 0) / max;
+    });
+    return wSum ? wScore / wSum : null;
+  }
+  // Usage can only raise a score for guns with curator data: a rare god roll that few players
+  // own is still a god roll. For guns whose roll data is only an estimate, usage counts for 60%
+  // either way, since real loadouts beat a guess.
+  function blendUsage(w, total, ratio) {
+    if (ratio === null) return total;
+    if (w.estimated) return Math.round(0.4 * total + 0.6 * 100 * ratio);
+    return Math.max(total, Math.round(0.8 * total + 0.2 * 100 * ratio));
+  }
+
+  function score(s, cs) {
+    const cols = state.weapon.columns;
+    const picked = new Set(state.picks.filter(p => p !== null));
+    if (!s.rolls.length || !picked.size) return null;
+
+    // 1) How popular each chosen perk is within its column (traits weigh the most)
+    let wSum = 0, wScore = 0;
+    const perCol = cols.map((col, ci) => {
+      const p = state.picks[ci];
+      if (!s.colMax[ci] || p === null) return null;
+      let v = (cs[ci].freq.get(p) || 0) / cs[ci].max;
+      if (cs[ci].unpaired) v *= 0.5; // nobody recommends this perk with your other picks
+      wSum += col.weight; wScore += col.weight * v;
+      return v;
+    });
+    const popularity = wSum ? wScore / wSum : 0;
+
+    // 2) How close the roll is to the nearest complete recommended roll
+    const pickedCols = new Set(state.picks.map((p, ci) => (p === null ? -1 : ci)));
+    let best = 0, bestIdx = -1, bestWeight = 0;
+    s.rolls.forEach((roll, i) => {
+      const relevant = roll.filter(p => pickedCols.has(state.colOf[p]));
+      if (!relevant.length) return;
+      const m = relevant.filter(p => picked.has(p)).length / relevant.length;
+      if (m > best || (m === best && s.weights[i] > bestWeight)) {
+        best = m; bestIdx = i; bestWeight = s.weights[i];
+      }
+    });
+
+    // Exact matches; remember the most-recommended one for its notes
+    let matches = 0, matchIdx = -1;
+    s.rolls.forEach((roll, i) => {
+      if (!roll.every(p => picked.has(p))) return;
+      matches++;
+      if (matchIdx < 0 || s.weights[i] > s.weights[matchIdx]) matchIdx = i;
+    });
+    const usage = state.weapon.modes[state.mode].usage;
+    const ratio = usageRatio(state.weapon, state.colStart, usage, state.picks);
+    const base = Math.round(100 * (0.55 * best + 0.45 * popularity));
+    const total = blendUsage(state.weapon, base, ratio);
+    return {
+      usageN: usage && usage.n >= MIN_USAGE ? Math.round(usage.n) : 0,
+      usageChange: total - base,
+      total, perCol, best, matches,
+      closest: bestIdx >= 0 ? s.rolls[bestIdx] : null,
+      noteRoll: matchIdx >= 0 ? matchIdx : bestIdx,
+    };
+  }
+
+  // "#3 of 41 Auto Rifles by usage": how the gun itself stands, separate from the roll score
+  function gunRankHtml() {
+    if (!window.RollScore?.rank || !state.weapon) return '';
+    const r = RollScore.rank(state.index, state.weapon.id, ['all', 'pve', 'pvp'].indexOf(state.mode));
+    if (!r || r.rank === null) return '';
+    const plural = /s$/.test(state.weapon.type) ? state.weapon.type : state.weapon.type + 's';
+    return ` · <a class="gun-rank" href="/compare.html#${encodeURIComponent(state.weapon.id)}" title="Based on copies seen in sampled ${modeWord() || 'recent'} matches. Popular isn't always best.">#${r.rank} of ${r.of} ${esc(plural)} by usage</a>`;
+  }
+
+  function grade(n) {
+    if (n >= 100) return ['God roll', 'var(--gold)'];
+    if (n >= 90) return ['Excellent', '#b08ae0'];
+    if (n >= 75) return ['Keeper', '#9ccf7a'];
+    if (n >= 55) return ['Solid', 'var(--text)'];
+    if (n >= 35) return ['Situational', '#d8a25e'];
+    return ['Dismantle', 'var(--bad)'];
+  }
+
+  // ---------- Rendering ----------
+
+  function perkByIndex(i) {
+    const ci = state.colOf[i];
+    return state.weapon.columns[ci].perks[i - state.colStart[ci]];
+  }
+
+  function render() {
+    const w = state.weapon;
+    const s = stats();
+    const cs = w.columns.map((_, ci) => colStats(s, ci));
+
+    document.querySelectorAll('.modes button').forEach(b =>
+      b.setAttribute('aria-checked', String(b.dataset.mode === state.mode)));
+
+    renderAvailToggle();
+    const filterAvail = state.avail && state.onlyAvail;
+
+    const colsEl = $('#columns');
+    colsEl.innerHTML = '';
+    let idx = 0;
+    w.columns.forEach((col, ci) => {
+      const keep = filterAvail && state.avail[ci].length ? new Set(state.avail[ci]) : null;
+      const el = document.createElement('div');
+      el.className = 'col' + (col.weight >= 3 ? ' key' : '') + (state.picks[ci] !== null ? ' has-pick' : '');
+      el.setAttribute('role', 'group');
+      el.setAttribute('aria-label', col.label);
+      el.innerHTML = `<h3>${esc(col.label)}</h3>`;
+      col.perks.forEach(perk => {
+        const i = idx++;
+        if (keep && !keep.has(i)) return;
+        const f = cs[ci].freq.get(i) || 0;
+        const rel = cs[ci].max ? f / cs[ci].max : 0;
+        const b = document.createElement('button');
+        b.className = 'perk';
+        b.title = perk.name;
+        b.setAttribute('aria-label', perk.name);
+        b.setAttribute('aria-pressed', String(state.picks[ci] === i));
+        b.innerHTML = (perk.icon ? `<img src="${BUNGIE + perk.icon}" alt="" loading="lazy">` : '') +
+          (rel >= 0.999 ? '<span class="pip"></span>' : rel >= 0.5 ? '<span class="pip soft"></span>' : '');
+        b.addEventListener('click', () => {
+          state.picks[ci] = state.picks[ci] === i ? null : i;
+          showDetail(i, s);
+          render();
+          writeHash();
+        });
+        b.addEventListener('mouseenter', () => showDetail(i, s));
+        b.addEventListener('focus', () => showDetail(i, s));
+        el.appendChild(b);
+      });
+      colsEl.appendChild(el);
+    });
+
+    // Rarity sets the color of the band behind the gun's name
+    $('#weapon').dataset.tier = String(w.tier || '').toLowerCase();
+    // Type line: tier, type, where the gun ranks for this activity, craftable
+    $('#w-type').innerHTML = esc([w.tier, w.type].filter(Boolean).join(' ')) + gunRankHtml() +
+      (w.craftable ? ' <span class="badge craft" title="Has a crafting pattern. Once unlocked, you can craft exactly the roll you want.">Craftable</span>' : '');
+    renderApply();
+    renderStats();
+    renderSources();
+    renderCombos(s);
+    renderScore(s, cs);
+    renderTrend();
+  }
+
+  // "Your gun's perks / All perks" switch, shown when the weapon came from the inventory page
+  function renderAvailToggle() {
+    let el = $('#avail-bar');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'avail-bar';
+      el.className = 'avail-bar';
+      $('#columns').before(el);
+    }
+    if (!state.avail) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="modes" role="radiogroup" aria-label="Perks shown">
+        <button role="radio" data-avail="1" aria-checked="${state.onlyAvail}">Your gun's perks</button>
+        <button role="radio" data-avail="0" aria-checked="${!state.onlyAvail}">All possible perks</button>
+      </div>`;
+    el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      state.onlyAvail = b.dataset.avail === '1';
+      if (state.onlyAvail) {
+        // Drop picks this copy can't have
+        state.picks = state.picks.map((p, ci) =>
+          p === null || !state.avail[ci].length || state.avail[ci].includes(p) ? p : null);
+      }
+      render();
+      writeHash();
     }));
   }
-}
-function dropTasks(lid) {
-  S.taskUnsubs.get(lid)?.();
-  S.taskUnsubs.delete(lid);
-  S.tasks.delete(lid);
-  S.loaded.delete(lid);
-  if (S.view.type === "list" && S.view.id === lid && !listById(lid)) go({ type: "today" });
-}
-function saveSettings(patch) {
-  S.settings = { ...S.settings, ...patch };
-  setDoc(doc(db, "users", S.user.uid), { settings: S.settings }, { merge: true }).catch(e => fail(e, "Couldn't save settings"));
-  renderAll();
-}
 
-/* =========================================================
-   Rendering
-   ========================================================= */
-let mountedKey = null;
-function go(view) {
-  if (view.type === "list" && (S.view.type !== "list" || S.view.id !== view.id)) {
-    S.search = "";
-    S.filter = S.settings.showSolved ? "all" : "unsolved";
+  // Best score this copy can reach by switching between the perks it has
+  function bestPossibleHtml(currentTotal) {
+    if (!state.avail || !state.rs) return '';
+    const b = RollScore.best(state.rs, state.mode, state.avail, state.picks);
+    if (b.total === null) return '';
+    const same = (currentTotal !== undefined && b.total <= currentTotal) ||
+      b.picks.every((p, ci) => p === null || state.picks[ci] === p);
+    const names = b.picks.map((p, ci) => (p !== null && state.avail[ci].length > 1 ? perkByIndex(p).name : null)).filter(Boolean);
+    return `<div class="best-possible">
+        <p><span>Best possible with your gun's perks</span><b>${b.total}</b></p>
+        ${same
+          ? '<p class="small muted">You\'re already using the best combination this gun has.</p>'
+          : `<p class="small muted">${names.length ? `Uses ${names.map(esc).join(' + ')}.` : ''}</p>
+             <button class="ghost" id="use-best">Use these perks</button>`}
+      </div>`;
   }
-  S.view = view;
-  document.body.classList.remove("nav-open");
-  $("#main").scrollTop = 0;
-  renderAll();
-}
-function renderAll() {
-  if (!S.user) return;
-  renderSidebar();
-  renderMain();
-}
 
-function renderSidebar() {
-  const v = S.view;
-  $("#nav-today").classList.toggle("active", v.type === "today");
-  $("#nav-settings").classList.toggle("active", v.type === "settings");
-  const item = (l, shared) => {
-    const t = tasksOf(l.id); const solved = t.filter(x => x.solved).length;
-    const active = v.type === "list" && v.id === l.id;
-    const owner = shared ? `<span class="li-owner">${esc(l.ownerName || l.ownerEmail || "")}</span>` : "";
-    const icon = !shared && l.sharedEmails?.length ? `<span class="li-share" title="Shared with ${l.sharedEmails.length}">${shareSvg}</span>` : "";
-    return `<button class="list-item ${active ? "active" : ""}" data-list="${l.id}">
-      <span class="li-text"><span class="li-name">${esc(l.name)}</span>${owner}</span>
-      <span class="badge">${solved}/${t.length}</span>${icon}</button>`;
-  };
-  $("#my-lists").innerHTML = sortLists(S.myLists).map(l => item(l, false)).join("");
-
-  let sharedHtml = "";
-  if (!S.user.emailVerified) {
-    sharedHtml = `<div class="verify-box">Verify your email to see lists shared with you.<br>
-      <button data-act="resend">Resend email</button><button data-act="recheck">I've verified</button></div>`;
-  } else {
-    const shared = sortLists(S.sharedLists);
-    sharedHtml = shared.length ? shared.map(l => item(l, true)).join("") : `<div class="side-empty">Nothing shared yet</div>`;
-  }
-  $("#shared-lists").innerHTML = sharedHtml;
-}
-
-function renderMain() {
-  const v = S.view;
-  const key = v.type === "list" ? "list:" + v.id : v.type;
-  if (key !== mountedKey) { mountedKey = key; mountView(v); }
-  updateView(v);
-}
-
-function mountView(v) {
-  const root = $("#view");
-  if (v.type === "today") {
-    const d = new Date();
-    root.innerHTML = `<div class="date-line">${d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div>
-      <div class="view-head"><h1 class="view-title">Today</h1></div>
-      <div class="tasks" id="task-container"></div>`;
-  } else if (v.type === "list") {
-    root.innerHTML = `
-      <div class="view-head"><h1 class="view-title" id="list-title"></h1><div class="head-actions" id="head-actions"></div></div>
-      <div class="share-line hidden" id="share-line"></div>
-      <div class="toolbar">
-        <input class="search" id="search" placeholder="Search tasks..." autocomplete="off">
-        <button class="btn primary add" id="add-btn" data-act="add-task">+ Add task</button>
-        <div class="spacer"></div>
-        <div class="filters">
-          <button class="btn" data-act="filter" data-f="unsolved">Unsolved</button>
-          <button class="btn" data-act="filter" data-f="all">All</button>
-          <button class="btn" data-act="filter" data-f="solved">Solved</button>
-        </div>
-      </div>
-      <div class="tasks" id="task-container"></div>`;
-    const s = $("#search");
-    s.value = S.search;
-    s.oninput = () => { S.search = s.value; updateView(S.view); };
-  } else if (v.type === "settings") {
-    root.innerHTML = settingsHtml();
-    bindSettings();
-  }
-}
-
-function updateView(v) {
-  if (v.type === "today") return updateToday();
-  if (v.type === "list") return updateList(v.id);
-  if (v.type === "settings") return updateSettings();
-}
-
-function taskRow(lid, t, { showList = false } = {}) {
-  const l = listById(lid); const ro = !canEdit(l);
-  const pr = PRIORITIES.includes(t.priority) ? t.priority : "medium";
-  const td = todayStr();
-  let dueCls = "", dueTxt = "Due";
-  if (t.dueDate) {
-    dueTxt = "Due " + fmtDue(t.dueDate);
-    dueCls = "set" + (!t.solved && t.dueDate < td ? " overdue" : t.dueDate === td ? " today" : "");
-  }
-  const c = t.counter?.enabled ? t.counter : null;
-  return `<div class="task ${t.solved ? "solved" : ""}" data-list="${lid}" data-task="${t.id}">
-    <button class="dot p-${pr}" data-act="solve" title="${t.solved ? "Mark unsolved" : "Mark solved"}" ${ro ? "disabled" : ""}></button>
-    <div class="task-main" data-act="open">
-      <div class="task-title">${t.pinned ? pinSvg : ""}<span>${esc(t.title || "Untitled")}</span></div>
-      <div class="task-meta">
-        ${S.settings.showPriorityLabels ? `<span class="pl p-${pr}">${cap(pr)}</span>` : ""}
-        <span class="due ${dueCls}">${esc(dueTxt)}</span>
-        ${showList ? `<span class="meta-list">${esc(l?.name || "")}</span>` : ""}
-        ${t.reminderAt && !t.reminderFired ? `<span>⏰ ${esc(fmtDateTime(t.reminderAt))}</span>` : ""}
-        ${t.solved && t.completionNote ? `<span title="${esc(t.completionNote)}">✓ ${esc(t.completionNote.length > 60 ? t.completionNote.slice(0, 60) + "…" : t.completionNote)}</span>` : ""}
-        ${t.notes?.length ? `<span>💬 ${t.notes.length}</span>` : ""}
-        ${t.imageCount ? `<span>🖼 ${t.imageCount}</span>` : ""}
-      </div>
-    </div>
-    ${c ? `<div class="counter"><button data-act="dec" ${ro ? "disabled" : ""}>−</button><span>${fmtNum(c.count, c.allowDecimals)}${c.goal ? "/" + fmtNum(c.goal, c.allowDecimals) : ""}${c.unit ? " " + esc(c.unit) : ""}</span><button data-act="inc" ${ro ? "disabled" : ""}>+</button></div>` : ""}
-    <button class="more" data-act="menu" title="More">•••</button>
-  </div>`;
-}
-
-function updateToday() {
-  const td = todayStr();
-  const due = [], overdue = [];
-  for (const l of allAccessibleLists()) {
-    for (const t of tasksOf(l.id)) {
-      if (!t.dueDate) continue;
-      if (t.dueDate === td && (!t.solved || S.settings.showSolved || t.solvedAt > Date.now() - 864e5)) due.push([l.id, t]);
-      else if (t.dueDate < td && !t.solved) overdue.push([l.id, t]);
-    }
-  }
-  const sortFn = (a, b) => (b[1].pinned ? 1 : 0) - (a[1].pinned ? 1 : 0) || (a[1].solved ? 1 : 0) - (b[1].solved ? 1 : 0) || PRIORITIES.indexOf(b[1].priority) - PRIORITIES.indexOf(a[1].priority);
-  due.sort(sortFn); overdue.sort((a, b) => a[1].dueDate.localeCompare(b[1].dueDate));
-  let html = "";
-  if (overdue.length) html += `<div class="group-head">OVERDUE</div>` + overdue.map(([l, t]) => taskRow(l, t, { showList: true })).join("");
-  if (due.length) html += (overdue.length ? `<div class="group-head">DUE TODAY</div>` : "") + due.map(([l, t]) => taskRow(l, t, { showList: true })).join("");
-  if (!html) html = `<div class="empty">Nothing due today. 🎉</div>`;
-  $("#task-container").innerHTML = html;
-}
-
-function updateList(lid) {
-  const l = listById(lid);
-  if (!l) { $("#task-container").innerHTML = `<div class="loading">Loading…</div>`; return; }
-  const owner = isOwner(l), edit = canEdit(l);
-  $("#list-title").textContent = l.name;
-  $("#head-actions").innerHTML = owner
-    ? `<button class="btn" data-act="share">Share${l.sharedEmails?.length ? ` (${l.sharedEmails.length})` : ""}</button>
-       <button class="btn" data-act="rename">Rename</button>
-       <button class="btn danger" data-act="delete-list">Delete list</button>`
-    : `<button class="btn danger" data-act="leave">Leave list</button>`;
-  const sl = $("#share-line");
-  if (!owner) {
-    sl.classList.remove("hidden");
-    sl.textContent = `Shared by ${l.ownerName || l.ownerEmail} · ${edit ? "You can edit" : "View only"}`;
-  } else if (l.sharedEmails?.length) {
-    sl.classList.remove("hidden");
-    sl.textContent = `Shared with ${l.sharedEmails.join(", ")}`;
-  } else sl.classList.add("hidden");
-  $("#add-btn").disabled = !edit;
-  $$(".filters .btn").forEach(b => b.classList.toggle("on", b.dataset.f === S.filter));
-
-  const q = S.search.trim().toLowerCase();
-  let ts = sortTasks(tasksOf(lid));
-  const total = ts.length;
-  if (S.filter === "unsolved") ts = ts.filter(t => !t.solved);
-  if (S.filter === "solved") ts = ts.filter(t => t.solved);
-  if (q) ts = ts.filter(t => (t.title || "").toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q));
-  let html = ts.map(t => taskRow(lid, t)).join("");
-  if (!html) {
-    html = `<div class="empty">${!total ? "No tasks yet." : q ? "No matching tasks." : S.filter === "unsolved" ? "All caught up. 🎉" : "Nothing here."}</div>`;
-  }
-  $("#task-container").innerHTML = html;
-}
-
-/* =========================================================
-   Sidebar & main events
-   ========================================================= */
-$("#nav-today").onclick = () => go({ type: "today" });
-$("#nav-settings").onclick = () => go({ type: "settings" });
-$("#menu-btn").onclick = () => document.body.classList.toggle("nav-open");
-document.addEventListener("click", e => {
-  if (document.body.classList.contains("nav-open") && !e.target.closest("#sidebar") && !e.target.closest("#menu-btn")) document.body.classList.remove("nav-open");
-});
-$("#sidebar").addEventListener("click", async e => {
-  const li = e.target.closest("[data-list]");
-  if (li) return go({ type: "list", id: li.dataset.list });
-  const act = e.target.closest("[data-act]")?.dataset.act;
-  if (act === "resend") {
-    try { await sendEmailVerification(S.user); toast("Verification email sent."); } catch (err) { fail(err, "Couldn't send email"); }
-  } else if (act === "recheck") {
-    await S.user.reload();
-    if (auth.currentUser.emailVerified) {
-      await auth.currentUser.getIdToken(true);
-      S.user = auth.currentUser;
-      toast("Email verified.");
-      subscribeShared(); renderAll();
-    } else toast("Not verified yet. Click the link in the email first.", { error: true });
-  }
-});
-$("#new-list").onclick = async () => {
-  const name = await promptModal("New list", "", "Create", "List name");
-  if (!name) return;
-  try {
-    const ref = await addDoc(listCol(), {
-      name, uuid: newId(), type: 0, ownerId: S.user.uid, ownerEmail: S.email, ownerName: S.user.displayName || "",
-      sharedEmails: [], roles: {}, createdAt: Date.now(),
+  function wireBestPossible() {
+    const btn = $('#use-best');
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const b = RollScore.best(state.rs, state.mode, state.avail, state.picks);
+      state.picks = b.picks.map(p => (p === undefined ? null : p));
+      render();
+      writeHash();
     });
-    go({ type: "list", id: ref.id });
-  } catch (err) { fail(err, "Couldn't create list"); }
-};
-
-$("#main").addEventListener("click", async e => {
-  const el = e.target.closest("[data-act]");
-  if (!el) return;
-  const act = el.dataset.act;
-  const row = el.closest(".task");
-  if (row) {
-    const lid = row.dataset.list, tid = row.dataset.task;
-    const t = S.tasks.get(lid)?.get(tid);
-    if (!t) return;
-    if (act === "open") openTask(lid, tid);
-    else if (act === "solve") toggleSolved(lid, t);
-    else if (act === "inc" || act === "dec") bumpCounter(lid, t, act === "inc" ? 1 : -1);
-    else if (act === "menu") taskMenu(el, lid, t);
-    return;
   }
-  const lid = S.view.id;
-  const l = listById(lid);
-  if (act === "filter") { S.filter = el.dataset.f; updateView(S.view); }
-  else if (act === "add-task" && l) openTask(lid, null);
-  else if (act === "rename" && l) {
-    const name = await promptModal("Rename list", l.name, "Rename");
-    if (name && name !== l.name) updateDoc(doc(db, "lists", lid), { name }).catch(err => fail(err, "Couldn't rename"));
-  } else if (act === "delete-list" && l) {
-    const ok = await confirmModal("Delete list?", `“${esc(l.name)}” and all ${tasksOf(lid).length} of its tasks will be deleted${l.sharedEmails?.length ? ", including for everyone it's shared with" : ""}. This can't be undone.`);
-    if (ok) deleteListDeep(lid);
-  } else if (act === "share" && l) openShare(lid);
-  else if (act === "leave" && l) {
-    const ok = await confirmModal("Leave list?", `You'll lose access to “${esc(l.name)}” until ${esc(l.ownerName || l.ownerEmail)} shares it again.`, "Leave");
-    if (!ok) return;
-    const roles = { ...(l.roles || {}) }; delete roles[S.email];
-    try {
-      await updateDoc(doc(db, "lists", lid), { sharedEmails: (l.sharedEmails || []).filter(x => x !== S.email), roles });
-      go({ type: "today" });
-    } catch (err) { fail(err, "Couldn't leave list"); }
+
+  function renderCombos(s) {
+    let el = $('#combos');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'combos';
+      el.className = 'combos';
+      $('.actions').before(el);
+    }
+    const combos = topCombos(s);
+    if (!combos.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<h3>Most recommended trait pairs</h3><div class="combo-list">${
+      combos.map((c, n) => {
+        const on = c.perks.every(p => state.picks.includes(p));
+        return `<button class="combo" data-n="${n}" aria-pressed="${on}">${
+          c.perks.map(p => esc(perkByIndex(p).name)).join(' + ')}<span>${c.w} roll${c.w === 1 ? "" : "s"}</span></button>`;
+      }).join('')}</div>`;
+    el.querySelectorAll('.combo').forEach(b => b.addEventListener('click', () => {
+      combos[Number(b.dataset.n)].perks.forEach(p => { state.picks[state.colOf[p]] = p; });
+      render();
+      writeHash();
+    }));
   }
-});
 
-/* =========================================================
-   Task actions
-   ========================================================= */
-async function toggleSolved(lid, t) {
-  const solved = !t.solved;
-  try {
-    await updateDoc(doc(db, "lists", lid, "tasks", t.id), { solved, solvedAt: solved ? Date.now() : null, updatedAt: Date.now() });
-    if (solved) confetti();
-  } catch (err) { fail(err, "Couldn't update task"); }
-}
-async function bumpCounter(lid, t, delta) {
-  const c = { ...t.counter };
-  const step = Number(c.step) > 0 ? Number(c.step) : 1;
-  c.count = Math.max(0, (Number(c.count) || 0) + delta * step);
-  c.count = c.allowDecimals ? Math.round(c.count * 100) / 100 : Math.round(c.count);
-  const patch = { counter: c, updatedAt: Date.now() };
-  const goal = Number(c.goal) || 0;
-  if (c.autoSolve && goal > 0 && c.count >= goal && !t.solved) { patch.solved = true; patch.solvedAt = Date.now(); }
-  if (c.autoSolve && goal > 0 && c.count < goal && t.solved) { patch.solved = false; patch.solvedAt = null; }
-  try {
-    await updateDoc(doc(db, "lists", lid, "tasks", t.id), patch);
-    if (patch.solved) confetti();
-  } catch (err) { fail(err, "Couldn't update counter"); }
-}
-function taskMenu(anchor, lid, t) {
-  const l = listById(lid); const edit = canEdit(l);
-  const items = [{ label: edit ? "Open details" : "View details", onClick: () => openTask(lid, t.id) }];
-  if (edit) {
-    items.push(
-      { label: t.solved ? "Mark unsolved" : "Mark solved", onClick: () => toggleSolved(lid, t) },
-      { label: t.pinned ? "Unpin" : "Pin", onClick: () => updateDoc(doc(db, "lists", lid, "tasks", t.id), { pinned: !t.pinned }).catch(err => fail(err)) },
-      ...PRIORITIES.filter(p => p !== t.priority).map(p => ({ label: `Priority: ${cap(p)}`, onClick: () => updateDoc(doc(db, "lists", lid, "tasks", t.id), { priority: p }).catch(err => fail(err)) })),
-      "-",
-      { label: "Duplicate", onClick: () => copyTask(lid, t, lid, { titleSuffix: " (copy)" }).catch(err => fail(err, "Couldn't duplicate")) },
-    );
+  function showDetail(i, s) {
+    const perk = perkByIndex(i);
+    const count = s.freq.get(i) || 0;
+    const total = s.rolls.reduce((a, _, k) => a + s.weights[k], 0);
+    const pct = total ? Math.round((100 * count) / total) : 0;
+    $('#perk-detail').innerHTML =
+      `<h4>${esc(perk.name)}</h4><p>${esc(perk.desc || 'No description.')}</p>` +
+      `<p class="stat">In ${pct}% of recommended ${modeWord()} rolls for this weapon.</p>` +
+      perkStatLine(i) + usageLine(i) + pairLine(i, s);
   }
-  const targets = allAccessibleLists().filter(x => x.id !== lid && canEdit(x));
-  if (targets.length) {
-    if (edit) items.push({ label: "Move to list…", onClick: () => moveCopyDialog(lid, t, true) });
-    items.push({ label: "Copy to list…", onClick: () => moveCopyDialog(lid, t, false) });
+
+  // "Players: on 38% of copies" under each perk in the score breakdown
+  function usedOn(i) {
+    const u = state.weapon.modes[state.mode].usage;
+    if (!u || u.n < MIN_USAGE || i === null) return '';
+    return ` <small class="used" title="Share of copies seen in matches that run this perk">${Math.round((100 * (u.perks[i] || 0)) / u.n)}% use it</small>`;
   }
-  if (edit) items.push("-", { label: "Delete task", danger: true, onClick: () => deleteTaskConfirm(lid, t) });
-  showMenu(anchor, items);
-}
-async function deleteTaskConfirm(lid, t) {
-  const ok = await confirmModal("Delete task?", `“${esc(t.title)}” will be deleted. This can't be undone.`);
-  if (!ok) return false;
-  try { await deleteTaskDeep(lid, t.id); return true; } catch (err) { fail(err, "Couldn't delete task"); return false; }
-}
-async function deleteTaskDeep(lid, tid) {
-  const imgs = await getDocs(query(imgCol(lid), where("taskId", "==", tid)));
-  await Promise.all(imgs.docs.map(d => deleteDoc(d.ref)));
-  await deleteDoc(doc(db, "lists", lid, "tasks", tid));
-}
-async function copyTask(srcLid, t, dstLid, { titleSuffix = "" } = {}) {
-  const { id, ...data } = t;
-  const ref = doc(taskCol(dstLid), newId());
-  const now = Date.now();
-  await setDoc(ref, { ...data, title: (data.title || "") + titleSuffix, createdAt: now, updatedAt: now, createdBy: S.user.uid });
-  if (t.imageCount) {
-    const imgs = await getDocs(query(imgCol(srcLid), where("taskId", "==", id)));
-    await Promise.all(imgs.docs.map(d => addDoc(imgCol(dstLid), { ...d.data(), taskId: ref.id })));
+
+  function usageSummary(r) {
+    if (!r.usageN) return '';
+    const where = `${r.usageN.toLocaleString()} copies seen in ${modeWord() || 'recent'} matches.`;
+    const effect = r.usageChange > 0 ? ` Popular with players (+${r.usageChange}).`
+      : r.usageChange < 0 ? ` Rarely used by players (−${-r.usageChange}).` : '';
+    return `<p class="usage-line">${where}${effect}</p>`;
   }
-  return ref.id;
-}
-async function moveCopyDialog(lid, t, move) {
-  const targets = allAccessibleLists().filter(x => x.id !== lid && canEdit(x));
-  const m = openModal(`<div class="modal-pad"><h2>${move ? "Move" : "Copy"} task</h2>
-    <p>“${esc(t.title)}”</p>
-    <select class="field" id="mc-sel">${targets.map(x => `<option value="${x.id}">${esc(x.name)}${isOwner(x) ? "" : " (shared)"}</option>`).join("")}</select>
-    <div class="modal-actions"><button class="btn" id="mc-c">Cancel</button><button class="btn primary" id="mc-ok">${move ? "Move" : "Copy"}</button></div></div>`);
-  $("#mc-c", m.el).onclick = m.close;
-  $("#mc-ok", m.el).onclick = async () => {
-    const dst = $("#mc-sel", m.el).value;
-    m.close();
-    try {
-      await copyTask(lid, t, dst);
-      if (move) await deleteTaskDeep(lid, t.id);
-      toast(`${move ? "Moved" : "Copied"} to ${listById(dst)?.name || "list"}.`);
-    } catch (err) { fail(err, `Couldn't ${move ? "move" : "copy"} task`); }
-  };
-}
-async function deleteListDeep(lid) {
-  try {
-    go({ type: "today" });
-    const [ts, imgs] = await Promise.all([getDocs(taskCol(lid)), getDocs(imgCol(lid))]);
-    const refs = [...ts.docs, ...imgs.docs].map(d => d.ref);
-    for (let i = 0; i < refs.length; i += 20) await Promise.all(refs.slice(i, i + 20).map(r => deleteDoc(r)));
-    await deleteDoc(doc(db, "lists", lid));
-    toast("List deleted.");
-  } catch (err) { fail(err, "Couldn't delete list"); }
-}
 
-/* =========================================================
-   Task Details
-   ========================================================= */
-function compressImage(file) {
-  return new Promise((res, rej) => {
-    const img = new Image(); const url = URL.createObjectURL(file);
-    img.onload = () => {
-      let w = img.naturalWidth, h = img.naturalHeight; const max = 1400;
-      if (w > max || h > max) { const r = Math.min(max / w, max / h); w = Math.round(w * r); h = Math.round(h * r); }
-      const c = document.createElement("canvas"); c.width = w; c.height = h;
-      const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
-      let q = .82, data = c.toDataURL("image/jpeg", q);
-      while (data.length > 850000 && q > .3) { q -= .1; data = c.toDataURL("image/jpeg", q); }
-      URL.revokeObjectURL(url);
-      data.length > 950000 ? rej(new Error("Image is too large even after compressing.")) : res(data);
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Couldn't read that image.")); };
-    img.src = url;
-  });
-}
+  function usageLine(i) {
+    const u = state.weapon.modes[state.mode].usage;
+    if (!u || u.n < MIN_USAGE) return '';
+    const pct = Math.round((100 * (u.perks[i] || 0)) / u.n);
+    return `<p class="stat">Used on ${pct}% of copies in ${modeWord() || 'recent'} matches.</p>`;
+  }
 
-function openTask(lid, taskId) {
-  const l = listById(lid); if (!l) return;
-  const ro = !canEdit(l);
-  const isNew = !taskId;
-  const existing = taskId ? S.tasks.get(lid)?.get(taskId) : null;
-  if (taskId && !existing) return;
-  const d = existing ? JSON.parse(JSON.stringify(existing)) : {
-    title: "New task", description: "", solved: false, pinned: false,
-    priority: S.settings.defaultPriority || "medium", dueDate: null, reminderAt: null, reminderFired: false,
-    counter: null, notes: [], imageCount: 0,
-  };
-  d.notes = Array.isArray(d.notes) ? d.notes : [];
-  const tid = taskId || newId();
-  let images = [];          // {id, data, isNew}
-  const removedImages = [];
-  let priority = PRIORITIES.includes(d.priority) ? d.priority : "medium";
-  let dirty = false;
+  function pairLine(i, s) {
+    if (!(s.freq.get(i) > 0)) return '';
+    const list = partners(i, s);
+    if (!list.length) return '';
+    return `<p class="stat">Usually paired with ${list.map(x => `${esc(x.name)} (${x.pct}%)`).join(', ')}.</p>`;
+  }
 
-  const remLocal = d.reminderAt ? (() => { const x = new Date(d.reminderAt); return `${ymd(x)}T${pad(x.getHours())}:${pad(x.getMinutes())}`; })() : "";
-  const ctr = { enabled: false, count: 0, goal: 10, autoSolve: S.settings.autoSolveCounters, step: 1, unit: "", allowDecimals: false, history: [], ...(d.counter || {}) };
-  const dis = ro ? "disabled" : "";
+  function modeWord() { return state.mode === 'all' ? '' : state.mode === 'pve' ? 'PvE' : 'PvP'; }
 
-  const m = openModal(`
-    <div class="modal-bar"><span>Task Details${ro ? "" : isNew ? " · New" : ""}</span><button class="x" id="td-x" title="Close">×</button></div>
-    <div class="td">
-      ${ro ? `<div class="td-ro">View only. ${esc(l.ownerName || l.ownerEmail)} shared this list with you as a viewer.</div>` : ""}
-      <input class="field td-title" id="td-title" value="${esc(d.title)}" maxlength="200" ${dis}>
-      <textarea class="field td-desc" id="td-desc" placeholder="" ${dis}>${esc(d.description || "")}</textarea>
-      <div class="td-checks">
-        <label><input type="checkbox" id="td-solved" ${d.solved ? "checked" : ""} ${dis}> Solved</label>
-        <label><input type="checkbox" id="td-pinned" ${d.pinned ? "checked" : ""} ${dis}> Pinned</label>
-      </div>
-      <textarea class="field ${d.solved ? "" : "hidden"}" id="td-cnote" placeholder="Completion note (how it got solved)" style="margin-top:10px;min-height:56px;resize:vertical" ${dis}>${esc(d.completionNote || "")}</textarea>
-      <div class="sec-label">PRIORITY</div>
-      <div class="seg" id="td-pri">${PRIORITIES.map(p => `<button data-p="${p}" class="${p === priority ? "on" : ""}" ${dis}>${cap(p)}</button>`).join("")}</div>
-      <div class="td-box">
-        <label><input type="checkbox" id="td-rem-on" ${d.reminderAt ? "checked" : ""} ${dis}> Follow-up reminder</label>
-        <input type="datetime-local" class="field ${d.reminderAt ? "" : "hidden"}" id="td-rem" value="${remLocal}" ${dis}>
-        <label><input type="checkbox" id="td-due-on" ${d.dueDate ? "checked" : ""} ${dis}> Due date</label>
-        <input type="date" class="field ${d.dueDate ? "" : "hidden"}" id="td-due" value="${esc(d.dueDate || "")}" ${dis}>
-        <label><input type="checkbox" id="td-ctr-on" ${ctr.enabled ? "checked" : ""} ${dis}> Counter</label>
-        <div class="td-ctr ${ctr.enabled ? "" : "hidden"}" id="td-ctr">
-          Count <input type="number" id="td-ctr-count" min="0" step="any" value="${Number(ctr.count) || 0}" ${dis}>
-          Goal <input type="number" id="td-ctr-goal" min="0" step="any" value="${Number(ctr.goal) || 0}" title="0 = no goal" ${dis}>
-          Step <input type="number" id="td-ctr-step" min="0" step="any" value="${Number(ctr.step) || 1}" ${dis}>
-          Unit <input type="text" id="td-ctr-unit" value="${esc(ctr.unit || "")}" maxlength="20" style="width:80px;background:#171c28;border:1px solid var(--line);border-radius:6px;padding:8px 10px;outline:none" ${dis}>
-          <label><input type="checkbox" id="td-ctr-dec" ${ctr.allowDecimals ? "checked" : ""} ${dis}> Allow decimals</label>
-          <label><input type="checkbox" id="td-ctr-auto" ${ctr.autoSolve ? "checked" : ""} ${dis}> Auto-solve on goal met</label>
-        </div>
-      </div>
-      <div class="sec-label">IMAGES</div>
-      <div class="td-images" id="td-images"></div>
-      ${ro ? "" : `<button class="btn td-attach" id="td-attach">+ Attach image</button><input type="file" id="td-file" accept="image/*" multiple hidden>`}
-      <div class="sec-label">NOTES</div>
-      <div id="td-notes"></div>
-      ${ro ? "" : `<div class="td-note-add"><textarea class="field" id="td-note-in"></textarea><button class="btn primary" id="td-note-btn">Add note</button></div>`}
-      <div class="td-footer">
-        ${ro ? `<button class="btn primary" id="td-close">Close</button>` :
-      `${isNew ? "" : `<button class="btn danger" id="td-del">Delete task</button>`}<button class="btn primary" id="td-save">Save and close</button>`}
-      </div>
-    </div>`, { cls: "task-modal", onRequestClose: () => requestClose() });
-  const E = id => $("#" + id, m.el);
-  m.el.addEventListener("input", () => { dirty = true; });
-  m.el.addEventListener("change", () => { dirty = true; });
-
-  if (!ro) {
-    const ti = E("td-title");
-    setTimeout(() => { ti.focus(); if (isNew) ti.select(); }, 40);
-    ti.addEventListener("keydown", e => { if (e.key === "Enter") save(); });
-    E("td-pri").onclick = e => {
-      const b = e.target.closest("[data-p]"); if (!b) return;
-      priority = b.dataset.p; dirty = true;
-      $$("#td-pri button", m.el).forEach(x => x.classList.toggle("on", x === b));
-    };
-    E("td-rem-on").onchange = e => {
-      E("td-rem").classList.toggle("hidden", !e.target.checked);
-      if (e.target.checked && !E("td-rem").value) {
-        const x = new Date(Date.now() + 3600e3); x.setMinutes(0);
-        E("td-rem").value = `${ymd(x)}T${pad(x.getHours())}:00`;
+  function renderScore(s, cs) {
+    const el = $('#score');
+    const cols = state.weapon.columns;
+    if (!s.rolls.length) {
+      el.style.removeProperty('--grade');
+      el.innerHTML = `<p class="grade">No data</p><p class="note">The community wish list has no ${modeWord()} rolls for this weapon yet${state.mode !== 'all' ? '. Try another activity filter.' : '.'}</p>`;
+      return;
+    }
+    const r = score(s, cs);
+    renderNotes(s, r);
+    if (!r) {
+      el.style.removeProperty('--grade');
+      const e = state.weapon.estimated;
+      if (state.avail) {
+        el.innerHTML = bestPossibleHtml();
+        wireBestPossible();
+        return;
       }
-      if (e.target.checked && "Notification" in window && Notification.permission === "default") Notification.requestPermission();
-    };
-    E("td-due-on").onchange = e => {
-      E("td-due").classList.toggle("hidden", !e.target.checked);
-      if (e.target.checked && !E("td-due").value) E("td-due").value = todayStr();
-    };
-    E("td-ctr-on").onchange = e => E("td-ctr").classList.toggle("hidden", !e.target.checked);
-    E("td-solved").addEventListener("change", e => E("td-cnote").classList.toggle("hidden", !e.target.checked));
-    E("td-attach").onclick = () => E("td-file").click();
-    E("td-file").onchange = async e => {
-      for (const f of [...e.target.files]) {
-        try { images.push({ id: "new_" + Math.random().toString(36).slice(2), data: await compressImage(f), isNew: true }); dirty = true; }
-        catch (err) { toast(err.message, { error: true }); }
-      }
-      e.target.value = ""; drawImages();
-    };
-    E("td-note-btn").onclick = addNote;
-    E("td-note-in").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) addNote(); });
-    E("td-save").onclick = save;
-    if (!isNew) E("td-del").onclick = async () => { if (await deleteTaskConfirm(lid, { id: tid, title: d.title })) m.close(); };
-  } else {
-    E("td-close").onclick = m.close;
-  }
-  E("td-x").onclick = () => requestClose();
+      el.innerHTML = `<p class="num">–</p><p class="note">Pick perks to see a score. Based on ${
+        e ? `rolls recommended for ${e.weapons} similar ${esc(basisText(e))}` : `${s.rolls.length.toLocaleString()} recommended ${modeWord()} rolls`}.</p>`;
+      return;
+    }
+    const [label, color] = grade(r.total);
+    el.style.setProperty('--grade', color);
 
-  function addNote() {
-    const inp = E("td-note-in"); const text = inp.value.trim();
-    if (!text) return;
-    d.notes.push({ id: newId(), text, at: Date.now(), updatedAt: Date.now(), by: S.user.displayName || S.email });
-    inp.value = ""; dirty = true; drawNotes();
+    const missingCols = cols.filter((c, ci) => state.picks[ci] === null && s.colMax[ci]).map(c => c.label);
+    const missing = missingCols.length
+      ? ` ${missingCols.length > 1 ? missingCols.slice(0, -1).join(', ') + ' and ' + missingCols.at(-1) : missingCols[0]} not picked.` : '';
+    const why = r.matches
+      ? (r.matches > 1 ? `Matches ${r.matches} recommended rolls.` : 'Matches a recommended roll.')
+      : `${Math.round(r.best * 100)}% match to the nearest recommended roll.`;
+
+    const bars = cols.map((col, ci) => {
+      const v = r.perCol[ci];
+      if (v === null || v === undefined) return '';
+      const pct = Math.round(v * 100);
+      const warn = cs[ci].unpaired ? '<small class="warn">Never paired with your other picks</small>' : '';
+      return `<li><span>${esc(col.label)}: ${esc(perkByIndex(state.picks[ci]).name)}${usedOn(state.picks[ci])}</span><span>${pct}</span>
+        <div class="track"><div class="fill${pct === 100 ? ' max' : ''}" style="width:${pct}%"></div></div>${warn}</li>`;
+    }).join('');
+
+    const closest = r.closest && r.best < 1
+      ? `<div class="closest"><h3>Closest recommended roll</h3><ul>${
+          r.closest.map(p => `<li class="${state.picks.includes(p) ? 'hit' : ''}">${esc(perkByIndex(p).name)}</li>`).join('')
+        }</ul></div>` : '';
+
+    const e = state.weapon.estimated;
+    const estNote = e
+      ? `<p class="est">Estimated. Nobody has posted recommended rolls for this gun yet, so this score uses rolls recommended for ${e.weapons} other ${esc(basisText(e))}.</p>`
+      : '';
+    el.innerHTML = estNote +
+      `<p class="num">${r.total}<small>/100</small></p>` +
+      `<p class="grade">${label}</p>` +
+      `<p class="why">${why}${missing}</p>` +
+      usageSummary(r) +
+      `<ul class="bars" aria-label="Perk strength by column">${bars}</ul>` + bestPossibleHtml(r.total) + closest +
+      '<div class="vote-slot"></div>';
+    wireBestPossible();
+    // "Is this score right?" once both traits are picked
+    const traitsPicked = cols.every((c, ci) => c.weight < 3 || state.picks[ci] !== null);
+    if (traitsPicked && window.RollVote) {
+      const perks = cols.map((c, ci) => (state.picks[ci] === null ? '' : perkByIndex(state.picks[ci]).name));
+      window.RollVote.render(el.querySelector('.vote-slot'), {
+        key: `${state.weapon.id}|${state.mode}|${perks.join('|')}`,
+        weapon: state.weapon.id, weaponName: state.weapon.name, mode: state.mode,
+        perks, score: r.total, grade: label,
+      });
+    }
   }
-  function drawNotes() {
-    E("td-notes").innerHTML = d.notes.map((n, i) => `<div class="note">
-      <div class="note-text">${esc(n.text)}</div>
-      <div class="note-meta">${esc(n.by || "")}${n.by ? " · " : ""}${esc(fmtDateTime(n.at))}</div>
-      ${ro ? "" : `<button class="rm" data-i="${i}" title="Delete note">✕</button>`}</div>`).join("");
-    $$(".note .rm", m.el).forEach(b => b.onclick = () => { d.notes.splice(+b.dataset.i, 1); dirty = true; drawNotes(); });
-  }
-  function drawImages() {
-    E("td-images").innerHTML = images.map((im, i) => `<div class="thumb" data-i="${i}"><img src="${im.data}" alt="">${ro ? "" : `<button class="rm" data-rm="${i}" title="Remove">✕</button>`}</div>`).join("");
-    $$(".thumb", m.el).forEach(th => th.onclick = e => {
-      const rm = e.target.closest("[data-rm]");
-      if (rm) { e.stopPropagation(); const [im] = images.splice(+rm.dataset.rm, 1); if (!im.isNew) removedImages.push(im.id); dirty = true; drawImages(); return; }
-      const lb = openModal(`<div class="modal-bar"><span>Image</span><button class="x">×</button></div><div class="modal-pad"><img src="${images[+th.dataset.i].data}" alt=""></div>`, { cls: "lightbox" });
-      $(".x", lb.el).onclick = lb.close;
+
+  // Curator notes for the matching (or closest) recommended roll
+  function renderNotes(s, r) {
+    let el = $('#notes');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'notes';
+      el.className = 'notes';
+      $('.actions').before(el);
+    }
+    const all = state.weapon.notes || [];
+    const m = state.weapon.modes[state.mode];
+    const idx = r && r.noteRoll >= 0 && m.notes ? m.notes[r.noteRoll] : [];
+    if (!idx || !idx.length) { el.innerHTML = ''; return; }
+    const heading = r.matches ? 'Why this roll is recommended' : 'Notes on the closest recommended roll';
+    // Curators often post the same note on several rolls, so skip repeats
+    const seen = new Set();
+    const picked = idx.filter(n => {
+      const k = (all[n] || '').slice(0, 200);
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
     });
-  }
-  drawNotes();
-  if (!isNew && d.imageCount) {
-    E("td-images").innerHTML = `<span style="color:var(--muted);font-size:13px">Loading images…</span>`;
-    getDocs(query(imgCol(lid), where("taskId", "==", tid))).then(snap => {
-      images = snap.docs.map(x => ({ id: x.id, data: x.data().data, isNew: false }));
-      drawImages();
-    }).catch(err => { E("td-images").innerHTML = ""; fail(err, "Couldn't load images"); });
+    el.innerHTML = `<h3>${heading}</h3>` + picked.slice(0, 2).map(n => {
+      const text = all[n] || '';
+      if (text.length <= 320) return `<blockquote><p>${esc(text)}</p></blockquote>`;
+      return `<blockquote><p class="clip">${esc(text.slice(0, 300).replace(/\s+\S*$/, ''))}…</p>` +
+        `<p class="full" hidden>${esc(text)}</p><button class="more">Read full note</button></blockquote>`;
+    }).join('');
+    el.querySelectorAll('.more').forEach(b => b.addEventListener('click', () => {
+      const q = b.closest('blockquote');
+      const open = !q.querySelector('.full').hidden;
+      q.querySelector('.full').hidden = open;
+      q.querySelector('.clip').hidden = !open;
+      b.textContent = open ? 'Read full note' : 'Show less';
+    }));
   }
 
-  function requestClose() {
-    if (ro) return m.close();
-    if (isNew && !dirty) return m.close();   // nothing typed → discard the blank new task
-    save();                                   // otherwise closing saves, like the desktop app
-  }
+  function basisText(e) { return e.weapons === 1 ? e.basis.replace(/s$/, '') : e.basis; }
 
-  let saving = false;
-  async function save() {
-    if (saving) return; saving = true;
-    const now = Date.now();
-    const title = E("td-title").value.trim() || "Untitled";
-    const remOn = E("td-rem-on").checked && E("td-rem").value;
-    const reminderAt = remOn ? new Date(E("td-rem").value).getTime() : null;
-    const dueDate = E("td-due-on").checked && E("td-due").value ? E("td-due").value : null;
-    let solved = E("td-solved").checked;
-    let counter = null;
-    if (E("td-ctr-on").checked) {
-      const dec = E("td-ctr-dec").checked;
-      const rnd = n => dec ? Math.round(n * 100) / 100 : Math.round(n);
-      counter = { enabled: true, count: rnd(Math.max(0, +E("td-ctr-count").value || 0)), goal: rnd(Math.max(0, +E("td-ctr-goal").value || 0)),
-        step: Math.max(0, +E("td-ctr-step").value || 1) || 1, unit: E("td-ctr-unit").value.trim(), allowDecimals: dec,
-        autoSolve: E("td-ctr-auto").checked, history: ctr.history || [] };
-      if (counter.autoSolve && counter.goal > 0 && counter.count >= counter.goal) solved = true;
+  // ---------- Apply perks in game (weapons opened from My inventory) ----------
+
+  function renderApply(message, ok) {
+    const btn = $('#apply-game'), msg = $('#apply-game-msg');
+    if (!btn) return;
+    const info = window.RollApply?.enabled && state.iid ? RollApply.get(state.iid) : null;
+    const todo = info ? RollApply.pending(info, state.picks) : [];
+    btn.hidden = !info;
+    btn.disabled = !todo.length;
+    btn.textContent = !info ? '' : todo.length
+      ? `Apply ${todo.length === 1 ? 'this perk' : 'these perks'} in game` : 'These perks are slotted in game';
+    if (message !== undefined) {
+      msg.textContent = message;
+      msg.className = ok ? 'apply-msg ok' : 'apply-msg bad';
+      msg.hidden = false;
+    } else if (todo.length) {
+      msg.hidden = true;
     }
-    const wasSolved = !!existing?.solved;
-    const data = {
-      title, description: E("td-desc").value, solved, pinned: E("td-pinned").checked, priority,
-      dueDate, reminderAt,
-      reminderFired: reminderAt && reminderAt === existing?.reminderAt ? !!existing.reminderFired : false,
-      reminderBy: reminderAt ? (reminderAt === existing?.reminderAt ? existing.reminderBy || S.user.uid : S.user.uid) : null,
-      counter, notes: d.notes, imageCount: images.length,
-      completionNote: solved ? (E("td-cnote").value.trim() || null) : null,
-      dueAt: dueDate && d.dueAt && toYmd(d.dueAt) === dueDate ? d.dueAt : null,
-      hidden: !!d.hidden, notifyOnDue: !!d.notifyOnDue, notifyOnFollowUp: reminderAt ? true : !!d.notifyOnFollowUp,
-      solvedAt: solved ? (wasSolved ? existing.solvedAt || now : now) : null,
-      createdAt: existing?.createdAt || now, createdBy: existing?.createdBy || S.user.uid, updatedAt: now,
-    };
-    try {
-      for (const im of images.filter(x => x.isNew)) await addDoc(imgCol(lid), { taskId: tid, data: im.data, addedAt: now, addedBy: S.user.uid });
-      await Promise.all(removedImages.map(id => deleteDoc(doc(db, "lists", lid, "images", id))));
-      await setDoc(doc(db, "lists", lid, "tasks", tid), data);
-      m.close();
-      if (solved && !wasSolved) confetti();
-    } catch (err) { saving = false; fail(err, "Couldn't save task"); }
   }
-}
 
-/* =========================================================
-   Sharing
-   ========================================================= */
-function openShare(lid) {
-  const m = openModal(`<div class="modal-pad"><h2>Share “${esc(listById(lid)?.name)}”</h2>
-    <div class="share-add">
-      <input class="field" id="sh-email" type="email" placeholder="Email address">
-      <select class="field" id="sh-role"><option value="edit">Can edit</option><option value="view">View only</option></select>
-      <button class="btn primary" id="sh-add">Share</button>
-    </div>
-    <div class="people" id="sh-people"></div>
-    <div class="hint">They'll see this list under <b>Shared with Me</b> after they sign in to Spruced List with that email (and verify it). Your other lists stay private.</div>
-    <div class="modal-actions"><button class="btn" id="sh-done">Done</button></div></div>`);
-  const draw = () => {
-    const l = listById(lid); if (!l) return m.close();
-    const people = l.sharedEmails || [];
-    $("#sh-people", m.el).innerHTML = people.length ? people.map(em => `<div class="person">
-        <span class="em">${esc(em)}</span>
-        <select data-em="${esc(em)}"><option value="edit" ${(l.roles || {})[em] === "edit" ? "selected" : ""}>Can edit</option><option value="view" ${(l.roles || {})[em] !== "edit" ? "selected" : ""}>View only</option></select>
-        <button class="rm" data-rm="${esc(em)}" title="Remove">✕</button></div>`).join("")
-      : `<div class="hint" style="margin-top:0">Not shared with anyone yet.</div>`;
-    $$("select[data-em]", m.el).forEach(s => s.onchange = () => write(l.sharedEmails, { ...(l.roles || {}), [s.dataset.em]: s.value }));
-    $$("[data-rm]", m.el).forEach(b => b.onclick = () => {
-      const roles = { ...(l.roles || {}) }; delete roles[b.dataset.rm];
-      write(people.filter(x => x !== b.dataset.rm), roles);
+  $('#apply-game')?.addEventListener('click', async () => {
+    const btn = $('#apply-game');
+    const info = RollApply.get(state.iid);
+    if (!info) return;
+    btn.disabled = true;
+    btn.textContent = 'Applying…';
+    const res = await RollApply.apply(state.iid, info, state.picks);
+    renderApply(res.message, res.ok);
+  });
+
+  // ---------- Weapon stats ----------
+
+  // Turn raw stat points into the number the game shows, using the weapon type's curve
+  function shownStat(points, d) {
+    const pts = d.interp;
+    if (!pts.length) return Math.max(0, Math.min(d.max || 100, points));
+    const v = Math.max(pts[0][0], Math.min(pts[pts.length - 1][0], points));
+    let end = pts.findIndex(p => p[0] > v);
+    if (end < 0) end = pts.length - 1;
+    const start = Math.max(0, end - 1);
+    const [x0, y0] = pts[start], [x1, y1] = pts[end];
+    if (x1 === x0) return y0;
+    const y = y0 + ((v - x0) / (x1 - x0)) * (y1 - y0);
+    const r = Math.round(y); // the game rounds halves to the even number
+    return Math.abs(y % 1) === 0.5 ? 2 * Math.round(y / 2) : r;
+  }
+
+  function statValues(picks) {
+    const st = state.weapon.stats;
+    const pts = { ...st.base };
+    picks.forEach(p => {
+      if (p === null) return;
+      for (const [h, v] of Object.entries(perkByIndex(p).s || {})) pts[h] = (pts[h] || 0) + v;
     });
-  };
-  const write = async (sharedEmails, roles) => {
-    try {
-      await updateDoc(doc(db, "lists", lid), { sharedEmails, roles });
-      const l = listById(lid); if (l) { l.sharedEmails = sharedEmails; l.roles = roles; }
-      draw();
-    } catch (err) { fail(err, "Couldn't update sharing"); }
-  };
-  const add = () => {
-    const l = listById(lid);
-    const em = $("#sh-email", m.el).value.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return toast("Enter a valid email.", { error: true });
-    if (em === S.email) return toast("That's you — you already own this list.", { error: true });
-    const people = l.sharedEmails || [];
-    write(people.includes(em) ? people : [...people, em], { ...(l.roles || {}), [em]: $("#sh-role", m.el).value });
-    $("#sh-email", m.el).value = "";
-  };
-  $("#sh-add", m.el).onclick = add;
-  $("#sh-email", m.el).onkeydown = e => { if (e.key === "Enter") add(); };
-  $("#sh-done", m.el).onclick = m.close;
-  setTimeout(() => $("#sh-email", m.el).focus(), 30);
-  draw();
-}
+    return st.list.map(d => shownStat(pts[d.h] || 0, d));
+  }
 
-/* =========================================================
-   Settings
-   ========================================================= */
-function settingsHtml() {
-  const row = (id, t, d, ctrl) => `<div class="s-row"><div><div class="t">${t}</div>${d ? `<div class="d">${d}</div>` : ""}</div>${ctrl}</div>`;
-  const cb = id => `<input type="checkbox" data-set="${id}">`;
-  return `<div class="settings">
-    <h1>Settings</h1>
-    <div class="s-sec"><div class="s-label">GENERAL</div>
-      ${row("", "Default priority for new tasks", "", `<select class="field" data-set="defaultPriority">${PRIORITIES.map(p => `<option value="${p}">${cap(p)}</option>`).join("")}</select>`)}
-      ${row("", "Show solved tasks by default", "Show completed tasks in list views", cb("showSolved"))}
-      ${row("", "Show priority labels", "", cb("showPriorityLabels"))}
-    </div>
-    <div class="s-sec"><div class="s-label">NOTIFICATIONS</div>
-      ${row("", "Notify for completed tasks", "Still send notifications even if a task is marked solved", cb("notifyCompleted"))}
-      ${row("", "Daily morning summary", "Get a daily notification listing today's tasks", cb("dailySummary"))}
-      <div class="d" style="color:var(--muted);font-size:12px;margin-top:6px" id="notif-hint"></div>
-    </div>
-    <div class="s-sec"><div class="s-label">EXPORT &amp; IMPORT</div>
-      <p class="s-intro">Export a list to share with others, or import a file someone shared with you.</p>
-      <div class="s-sub">Export</div>
-      <div class="s-grid">
-        <select class="field" id="ex-list"></select>
-        <button class="btn" id="ex-pdf">Export list (PDF/text)</button>
-        <button class="btn primary" id="ex-json">Export list (JSON)</button>
-      </div>
-      <div class="s-grid2">
-        <input class="field" id="ex-name" placeholder="File name">
-        <button class="btn" id="ex-byname">Export by name (PDF/text)</button>
-      </div>
-      <button class="btn" id="ex-all">Export ALL lists as JSON</button>
-      <div class="s-divider"></div>
-      <div class="s-sub">Import</div>
-      <p class="s-intro">Import a .json file exported from Spruced List or the ListFlow desktop app. For tasks that already exist, choose whether to replace or merge.</p>
-      <button class="btn primary" id="im-btn">Import JSON file...</button>
-    </div>
-    <div class="s-sec">
-      <div class="s-label">COUNTERS</div>
-      ${row("", "Auto-solve on goal met (default)", "New counters will auto-solve when they reach their goal", cb("autoSolveCounters"))}
-      <div class="s-label" style="margin-top:14px">CELEBRATIONS</div>
-      ${row("", "Confetti on solve", "Show a confetti animation when a task or counter is solved", cb("confetti"))}
-    </div>
-    <div class="s-sec"><div class="s-label">ACCOUNT</div>
-      ${row("", `Signed in as ${esc(S.email)}`, S.user.emailVerified ? "Email verified" : "Email not verified — lists shared with you won't appear until you verify", `<button class="btn" id="sign-out">Sign out</button>`)}
-    </div>
-    <div class="s-sec"><div class="s-label">ABOUT</div>
-      <div class="s-about"><div><div class="name">Spruced List</div><div class="ver">Web version ${VERSION}</div></div>
-      <button class="btn" id="reload">Check for updates</button></div>
-    </div>
-  </div>`;
-}
-function updateSettings() {
-  $$("[data-set]").forEach(el => {
-    const k = el.dataset.set;
-    if (el.type === "checkbox") el.checked = !!S.settings[k]; else el.value = S.settings[k];
-  });
-  const sel = $("#ex-list"); const cur = sel.value;
-  sel.innerHTML = allAccessibleLists().map(l => `<option value="${l.id}">${esc(l.name)}${isOwner(l) ? "" : " (shared)"}</option>`).join("") || `<option value="">No lists</option>`;
-  if (cur && listById(cur)) sel.value = cur;
-  const hint = $("#notif-hint");
-  if (!("Notification" in window)) hint.textContent = "This browser doesn't support notifications. Reminders will show as pop-ups inside Spruced List.";
-  else if (Notification.permission === "denied") hint.textContent = "Notifications are blocked for this site in your browser settings. Reminders will show inside Spruced List only.";
-  else hint.textContent = "Reminders and summaries fire while Spruced List is open in a browser tab.";
-}
-function bindSettings() {
-  $$("[data-set]").forEach(el => el.onchange = () => {
-    const k = el.dataset.set;
-    const val = el.type === "checkbox" ? el.checked : el.value;
-    if ((k === "dailySummary" || k === "notifyCompleted") && val && "Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission().then(() => updateSettings());
+  // How to get it, all from Bungie's data: activity reward previews, vendors, crafting,
+  // and the original Collections source (which Bungie never updates after release)
+  function renderSources() {
+    let el = $('#sources');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'sources';
+      el.className = 'sources';
+      ($('#stats') || $('#perk-detail')).after(el);
     }
-    saveSettings({ [k]: val });
-  });
-  const selected = () => listById($("#ex-list").value);
-  $("#ex-json").onclick = () => {
-    const l = selected(); if (!l) return;
-    download(`${safeName(l.name)}.json`, JSON.stringify(exportPayload([l]), null, 2));
-  };
-  $("#ex-pdf").onclick = () => { const l = selected(); if (l) exportPdf(l, l.name); };
-  $("#ex-byname").onclick = () => {
-    const l = selected(); if (!l) return;
-    exportPdf(l, $("#ex-name").value.trim() || l.name);
-  };
-  $("#ex-all").onclick = () => {
-    const ls = allAccessibleLists(); if (!ls.length) return toast("No lists to export.", { error: true });
-    download(`SprucedList_all_${todayStr()}.json`, JSON.stringify(exportPayload(ls), null, 2));
-  };
-  $("#im-btn").onclick = () => $("#import-file").click();
-  $("#sign-out").onclick = () => signOut(auth);
-  $("#reload").onclick = () => location.reload();
-}
-
-/* =========================================================
-   Export
-   ========================================================= */
-// Export uses the exact same JSON layout as the ListFlow desktop app, so files go both ways.
-function toDesktopTask(t) {
-  const c = t.counter?.enabled ? t.counter : null;
-  const pi = PRIORITIES.indexOf(t.priority);
-  let dueAt = null;
-  if (t.dueDate) dueAt = t.dueAt && toYmd(t.dueAt) === t.dueDate ? t.dueAt : isoLocal(new Date(t.dueDate + "T00:00:00").getTime());
-  return {
-    Id: t.id, Title: t.title || "", Description: t.description || null,
-    Priority: pi < 0 ? 1 : pi, Pinned: !!t.pinned, Solved: !!t.solved, Hidden: !!t.hidden,
-    FollowUpAt: isoLocal(t.reminderAt), NotifyOnFollowUp: t.reminderAt ? (t.notifyOnFollowUp ?? true) : !!t.notifyOnFollowUp,
-    DueAt: dueAt, NotifyOnDue: !!t.notifyOnDue,
-    CreatedAt: isoLocal(t.createdAt), UpdatedAt: isoLocal(t.updatedAt || t.createdAt),
-    CompletedAt: t.solved ? isoLocal(t.solvedAt) : null, CompletionNote: t.solved ? (t.completionNote || null) : null,
-    AllowDecimals: !!c?.allowDecimals, CurrentValue: c ? Number(c.count) || 0 : 0,
-    GoalValue: c && Number(c.goal) ? Number(c.goal) : null, AutoSolveOnGoal: !!c?.autoSolve,
-    StepSize: c && Number(c.step) ? Number(c.step) : 1, Unit: c?.unit || "",
-    Notes: (t.notes || []).map(n => ({ Id: n.id, Body: n.text, CreatedAt: isoLocal(n.at), UpdatedAt: isoLocal(n.updatedAt || n.at) })),
-    Images: [], CounterHistory: c?.history || [],
-  };
-}
-function exportPayload(lists) {
-  return {
-    Version: 1, ExportedAt: isoLocal(Date.now()),
-    Lists: lists.map(l => ({ Id: l.uuid || l.id, Name: l.name, Type: l.type ?? 0, Tasks: sortTasks(tasksOf(l.id)).map(toDesktopTask) })),
-  };
-}
-function exportPdf(l, fileName) {
-  const tasks = sortTasks(tasksOf(l.id));
-  const lines = (t) => {
-    const parts = [`${t.solved ? "[x]" : "[ ]"} ${t.title || "Untitled"}`];
-    const meta = [cap(t.priority || "medium")];
-    if (t.dueDate) meta.push("Due " + t.dueDate);
-    if (t.counter?.enabled) meta.push(`Counter ${t.counter.count || 0}/${t.counter.goal || 0}`);
-    if (t.pinned) meta.push("Pinned");
-    return { head: parts[0], meta: meta.join(" · "), desc: t.description || "", notes: (t.notes || []).map(n => `- ${n.text}`) };
-  };
-  const jsPDF = window.jspdf?.jsPDF;
-  if (!jsPDF) {
-    const txt = [`${l.name}`, `Exported ${new Date().toLocaleString()}`, ""].concat(tasks.flatMap(t => {
-      const x = lines(t); return [x.head, "    " + x.meta, ...(x.desc ? x.desc.split("\n").map(s => "    " + s) : []), ...x.notes.map(n => "    " + n), ""];
-    })).join("\n");
-    download(`${safeName(fileName)}.txt`, txt, "text/plain");
-    return;
+    const w = state.weapon;
+    // "The Coil: Customize" and "The Coil: Matchmade" are the same place, so show it once
+    const uniq = (list, clean) => [...new Set((list || []).map(clean).filter(Boolean))];
+    const activities = uniq(w.activities, s => s.replace(/:\s*(customi[sz]e|matchmade|normal|standard|expert|master|legend|grandmaster|heroic)\s*$/i, '').trim());
+    const vendors = uniq(w.vendors, s => s.replace(/^weekly:\s*/i, '').trim());
+    const orig = uniq(w.sources, s => s.trim());
+    const tags = list => `<ul class="tags">${list.map(s => `<li>${esc(s)}</li>`).join('')}</ul>`;
+    const rows = [
+      activities.length && ['Drops in', tags(activities)],
+      vendors.length && ['Vendors', tags(vendors)],
+      w.craftable && ['Crafting', '<span>Craftable once you unlock its pattern</span>'],
+      orig.length && ['Originally from', `<span class="muted">${orig.map(esc).join(' · ')}</span>`],
+    ].filter(Boolean);
+    el.hidden = !rows.length;
+    el.innerHTML = rows.length
+      ? `<h3>How to get it</h3><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`
+      : '';
   }
-  const pdf = new jsPDF({ unit: "pt", format: "letter" });
-  const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), M = 54;
-  let y = M;
-  const need = h => { if (y + h > H - M) { pdf.addPage(); y = M; } };
-  pdf.setFont("helvetica", "bold"); pdf.setFontSize(22); pdf.text(l.name, M, y); y += 20;
-  pdf.setFont("helvetica", "normal"); pdf.setFontSize(10); pdf.setTextColor(120);
-  pdf.text(`${tasks.filter(t => t.solved).length}/${tasks.length} solved · Exported ${new Date().toLocaleString()}`, M, y); y += 26;
-  pdf.setTextColor(0);
-  if (!tasks.length) { pdf.setFontSize(12); pdf.text("No tasks.", M, y); }
-  for (const t of tasks) {
-    const x = lines(t);
-    pdf.setFont("helvetica", "bold"); pdf.setFontSize(12);
-    const head = pdf.splitTextToSize(x.head, W - M * 2);
-    need(head.length * 15 + 14);
-    pdf.text(head, M, y); y += head.length * 15;
-    pdf.setFont("helvetica", "normal"); pdf.setFontSize(9.5); pdf.setTextColor(110);
-    pdf.text(x.meta, M + 18, y); y += 13; pdf.setTextColor(0);
-    pdf.setFontSize(10.5);
-    for (const block of [x.desc, ...x.notes].filter(Boolean)) {
-      const ls = pdf.splitTextToSize(block, W - M * 2 - 18);
-      for (const ln of ls) { need(13); pdf.text(ln, M + 18, y); y += 13; }
+
+  function renderStats() {
+    let el = $('#stats');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'stats';
+      el.className = 'stats';
+      $('#perk-detail').after(el);
     }
-    y += 10;
+    const st = state.weapon.stats;
+    if (!st) { el.innerHTML = ''; return; }
+    const base = statValues(state.picks.map(() => null));
+    const now = statValues(state.picks);
+    const anyPick = state.picks.some(p => p !== null);
+    const rows = st.list.map((d, i) => {
+      const diff = now[i] - base[i];
+      const change = diff ? `<span class="chg ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : '−'}${Math.abs(diff)}</span>` : '<span class="chg"></span>';
+      const bar = d.num ? '<span class="sbar none"></span>' : (() => {
+        const lo = Math.min(base[i], now[i]), hi = Math.max(base[i], now[i]);
+        return `<span class="sbar"><span class="sfill" style="width:${Math.min(100, lo)}%"></span>` +
+          (diff ? `<span class="sdelta ${diff > 0 ? 'up' : 'down'}" style="left:${Math.min(100, lo)}%;width:${Math.min(100, hi) - Math.min(100, lo)}%"></span>` : '') + '</span>';
+      })();
+      return `<li><span class="sname">${esc(d.name)}</span>${bar}<span class="sval">${now[i]}</span>${change}</li>`;
+    }).join('');
+    el.innerHTML = `<h3>Stats${anyPick ? ' with these perks' : ''}</h3><ul>${rows}</ul>` +
+      `<p class="small muted">${anyPick ? 'Changes vs. the bare weapon. ' : ''}No mods or masterwork.</p>`;
   }
-  pdf.save(`${safeName(fileName)}.pdf`);
-}
 
-/* =========================================================
-   Import (tolerant of the desktop app's export shape)
-   ========================================================= */
-function toYmd(v) {
-  if (!v) return null;
-  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
-  const d = new Date(typeof v === "number" && v < 1e12 ? v * 1000 : v);
-  return isNaN(d) ? null : ymd(d);
-}
-function toMs(v) {
-  if (!v) return null;
-  if (typeof v === "number") return v < 1e12 ? v * 1000 : v;
-  const d = new Date(v); return isNaN(d) ? null : d.getTime();
-}
-// Case-insensitive key lookup so both the desktop app's "Title" and "title" styles work
-function pick(o, ...keys) {
-  if (!o || typeof o !== "object") return undefined;
-  for (const k of keys) if (o[k] !== undefined) return o[k];
-  const lower = {}; for (const k of Object.keys(o)) lower[k.toLowerCase()] = k;
-  for (const k of keys) { const real = lower[k.toLowerCase()]; if (real !== undefined && o[real] !== undefined) return o[real]; }
-  return undefined;
-}
-function normImage(im) {
-  if (typeof im === "string") {
-    if (im.startsWith("data:image")) return im;
-    if (im.length > 200 && /^[A-Za-z0-9+/=\s]+$/.test(im)) return "data:image/png;base64," + im.replace(/\s/g, "");
-    return null;   // a file path on the PC — the website can't read those
+  // "Range +10, Handling −5" for the perk details box
+  function perkStatLine(i) {
+    const st = state.weapon.stats;
+    const s = perkByIndex(i).s;
+    if (!st || !s) return '';
+    // Shown as the change you'd see in-game on the bare weapon (not raw stat points)
+    const parts = st.list.filter(d => s[d.h]).map(d => {
+      const diff = shownStat((st.base[d.h] || 0) + s[d.h], d) - shownStat(st.base[d.h] || 0, d);
+      return diff ? `${esc(d.name)} ${diff > 0 ? '+' : '−'}${Math.abs(diff)}` : '';
+    }).filter(Boolean);
+    return parts.length ? `<p class="stat">Stats: ${parts.join(', ')}.</p>` : '';
   }
-  if (im && typeof im === "object") {
-    const v = pick(im, "DataUrl", "Data", "Base64", "Content", "Bytes");
-    if (typeof v === "string") return normImage(v);
-  }
-  return null;
-}
-function normTask(t) {
-  if (typeof t === "string") t = { Title: t };
-  let pr = pick(t, "Priority", "prio");
-  if (typeof pr === "number" || /^\d+$/.test(String(pr ?? ""))) pr = PRIORITIES[Math.min(2, Math.max(0, Number(pr)))];
-  pr = String(pr ?? "").toLowerCase();
-  if (!PRIORITIES.includes(pr)) pr = S.settings.defaultPriority || "medium";
-  const solved = !!(pick(t, "Solved", "done", "completed", "isSolved", "checked") ?? false);
 
-  let notes = pick(t, "Notes", "comments") ?? [];
-  if (typeof notes === "string") notes = notes ? [notes] : [];
-  notes = (Array.isArray(notes) ? notes : []).map(n => typeof n === "string"
-    ? { id: newId(), text: n, at: Date.now(), updatedAt: Date.now(), by: "" }
-    : { id: String(pick(n, "Id") || newId()), text: String(pick(n, "Body", "text", "note") ?? ""),
-        at: toMs(pick(n, "CreatedAt", "at", "date")) || Date.now(), updatedAt: toMs(pick(n, "UpdatedAt")) || toMs(pick(n, "CreatedAt", "at")) || Date.now(),
-        by: pick(n, "by", "author") || "" })
-    .filter(n => n.text);
+  // ---------- Usage over time ----------
 
-  // Counter: desktop uses CurrentValue / GoalValue / StepSize / Unit / AllowDecimals / AutoSolveOnGoal
-  const webC = pick(t, "counter");
-  const goal = pick(t, "GoalValue", "goal");
-  const cur = Number(pick(t, "CurrentValue", "count")) || 0;
-  const history = pick(t, "CounterHistory");
-  let counter = null;
-  if (webC && typeof webC === "object") counter = { enabled: true, step: 1, unit: "", allowDecimals: false, history: [], ...webC };
-  else if (goal != null || cur !== 0 || (Array.isArray(history) && history.length)) {
-    counter = {
-      enabled: true, count: cur, goal: Number(goal) || 0,
-      step: Number(pick(t, "StepSize")) || 1, unit: String(pick(t, "Unit") || ""),
-      allowDecimals: !!pick(t, "AllowDecimals"),
-      autoSolve: pick(t, "AutoSolveOnGoal", "autoSolve") ?? S.settings.autoSolveCounters,
-      history: Array.isArray(history) ? history : [],
+  let historyDays = null;
+  fetch('/data/history.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null))
+    .then(h => { historyDays = h?.days || []; if (state.weapon) renderTrend(); })
+    .catch(() => { historyDays = []; });
+
+  const TREND = { share: '#b08f2c' };
+
+  function renderTrend() {
+    let el = $('#trend');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'trend';
+      el.className = 'trend';
+      $('.actions').before(el);
+    }
+    const counts = state.weapon.history;
+    const days = historyDays;
+    if (!days) { el.innerHTML = ''; return; }
+    const n = Math.min(days.length, counts ? counts.length : 0);
+    if (n < 3) {
+      el.innerHTML = '<h3>Usage over time</h3><p class="small muted">' +
+        (days.length < 3 ? 'The site started recording daily usage recently. This chart appears after a few days of data.'
+          : 'This gun hasn\'t been seen in enough sampled matches to chart yet.') + '</p>';
+      return;
+    }
+    const D = days.slice(-n), C = counts.slice(-n);
+    // 7-day rolling share: copies of this gun out of every weapon seen
+    const share = D.map((_, i) => {
+      let c = 0, t = 0;
+      for (let k = Math.max(0, i - 6); k <= i; k++) { c += C[k]; t += D[k].total; }
+      return t ? (100 * c) / t : 0;
+    });
+    const seen = C.reduce((a, b) => a + b, 0);
+
+    const W = Math.max(280, Math.min(720, el.clientWidth || 640));
+    const L = 8, R = 56, PH = 120, TOP = 22, H = TOP + PH + 22;
+    const x = i => L + (i * (W - L - R)) / (n - 1);
+    const fmtShare = v => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2)) + '%';
+    const day = d => new Date(d + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const max = Math.max(...share, 0) * 1.15 || 1;
+    const y = v => TOP + PH - (v / max) * PH;
+    const path = share.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+    const grid = [0.5, 1].map(f => `<line class="g" x1="${L}" x2="${W - R}" y1="${y(max * f / 1.15)}" y2="${y(max * f / 1.15)}"/>` +
+      `<text class="tick" x="${W - R + 6}" y="${y(max * f / 1.15) + 4}">${fmtShare(max * f / 1.15)}</text>`).join('');
+    const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of all weapons seen over time for ${esc(state.weapon.name)}">` +
+      `<text class="ptitle" x="${L}" y="${TOP - 8}">Share of all weapons seen (7-day average)</text>${grid}` +
+      `<line class="base" x1="${L}" x2="${W - R}" y1="${TOP + PH}" y2="${TOP + PH}"/>` +
+      `<path d="${path}" fill="none" stroke="${TREND.share}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` +
+      `<circle cx="${x(n - 1)}" cy="${y(share[n - 1])}" r="4" fill="${TREND.share}" stroke="var(--panel)" stroke-width="2"/>` +
+      `<text class="tick" x="${L}" y="${H - 4}">${day(D[0].d)}</text><text class="tick" x="${W - R}" y="${H - 4}" text-anchor="end">${day(D[n - 1].d)}</text>` +
+      `<line class="cross" y1="${TOP}" y2="${TOP + PH}" visibility="hidden"/>` +
+      `<circle class="hov" r="4" fill="${TREND.share}" stroke="var(--panel)" stroke-width="2" visibility="hidden"/>` +
+      `<rect class="hit" x="0" y="0" width="${W}" height="${H}" fill="transparent"/></svg>`;
+
+    // Plain-words takeaway
+    let takeaway = '';
+    if (n >= 8) {
+      const s0 = share[Math.min(6, n - 2)], s1 = share[n - 1];
+      const chg = s0 ? Math.round((100 * (s1 - s0)) / s0) : 0;
+      takeaway = chg <= -15 ? `Players are picking this gun less: its share fell ${-chg}%.`
+        : chg >= 15 ? `Players are picking this gun more: its share grew ${chg}%.`
+        : 'This gun\'s share has held steady.';
+    }
+    const table = `<details><summary>Show as table</summary><table><thead><tr><th>Day</th><th>Copies seen</th><th>Share (7-day)</th></tr></thead><tbody>${
+      D.map((d, i) => `<tr><td>${day(d.d)}</td><td>${C[i]}</td><td>${fmtShare(share[i])}</td></tr>`).join('')}</tbody></table></details>`;
+
+    el.innerHTML = `<h3>Usage over time</h3>` +
+      (takeaway ? `<p class="takeaway">${takeaway}</p>` : '') +
+      `<div class="chart">${svg}<div class="ttip" hidden></div></div>` +
+      `<p class="small muted">Share of all weapons seen in sampled matches.` +
+      `${seen < 30 ? ` Only ${seen} copies seen so far, so treat this as rough.` : ''}</p>` + table;
+
+    // Hover: crosshair and a tooltip with that day's numbers
+    const box = el.querySelector('.chart'), tipEl = el.querySelector('.ttip'), cross = el.querySelector('.cross'), hov = el.querySelector('.hov');
+    const move = ev => {
+      const r = box.getBoundingClientRect();
+      const px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+      const i = Math.max(0, Math.min(n - 1, Math.round(((px - L) / (W - L - R)) * (n - 1))));
+      cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
+      hov.setAttribute('cx', x(i)); hov.setAttribute('cy', y(share[i])); hov.setAttribute('visibility', 'visible');
+      tipEl.innerHTML = `<strong>${day(D[i].d)}</strong><br>Share: ${fmtShare(share[i])}<br>Copies seen that day: ${C[i]}`;
+      tipEl.hidden = false;
+      tipEl.style.left = Math.min(W - 170, Math.max(0, x(i) + 10)) + 'px';
     };
+    const leave = () => { tipEl.hidden = true; cross.setAttribute('visibility', 'hidden'); hov.setAttribute('visibility', 'hidden'); };
+    const hit = el.querySelector('.hit');
+    hit.addEventListener('mousemove', move);
+    hit.addEventListener('touchstart', move, { passive: true });
+    hit.addEventListener('touchmove', move, { passive: true });
+    hit.addEventListener('mouseleave', leave);
+  }
+  let trendResize;
+  window.addEventListener('resize', () => { clearTimeout(trendResize); trendResize = setTimeout(() => state.weapon && renderTrend(), 150); });
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  const rem = toMs(pick(t, "FollowUpAt", "reminderAt", "reminder"));
-  const dueRaw = pick(t, "DueAt", "dueDate", "due");
-  const images = (pick(t, "Images") || []);
-  const imgData = (Array.isArray(images) ? images : []).map(normImage);
-  return {
-    srcId: pick(t, "Id") != null ? String(pick(t, "Id")) : null,
-    title: String(pick(t, "Title", "name", "text") ?? "Untitled"),
-    description: String(pick(t, "Description", "desc", "details") ?? ""),
-    solved, pinned: !!pick(t, "Pinned"), hidden: !!pick(t, "Hidden"), priority: pr,
-    dueDate: toYmd(dueRaw), dueAt: typeof dueRaw === "string" && dueRaw.includes("T") ? dueRaw : null,
-    notifyOnDue: !!pick(t, "NotifyOnDue"),
-    reminderAt: rem, reminderFired: rem ? rem < Date.now() : false, reminderBy: rem ? S.user.uid : null,
-    notifyOnFollowUp: !!pick(t, "NotifyOnFollowUp"),
-    counter, notes, imageCount: 0,
-    createdAt: toMs(pick(t, "CreatedAt", "created")) || Date.now(),
-    updatedAt: toMs(pick(t, "UpdatedAt")) || Date.now(),
-    solvedAt: solved ? (toMs(pick(t, "CompletedAt", "solvedAt")) || Date.now()) : null,
-    completionNote: solved ? (pick(t, "CompletionNote", "completionNote") || null) : null,
-    createdBy: S.user.uid,
-    _images: imgData.filter(Boolean),
-    _skippedImages: imgData.filter(x => !x).length,
-  };
-}
-function normImport(data) {
-  let lists = pick(data, "Lists");
-  if (!Array.isArray(lists)) {
-    if (Array.isArray(data)) lists = data.length && pick(data[0], "Tasks", "items") ? data : [{ Name: "Imported", Tasks: data }];
-    else if (data && Array.isArray(pick(data, "Tasks", "items"))) lists = [data];
+  // ---------- Share links: #/weapon-id/mode/perk-perk-perk ----------
+
+  function writeHash() {
+    if (!state.weapon) return;
+    const p = state.picks.map(x => (x === null ? '_' : x)).join('-');
+    const a = state.avail ? '/' + state.avail.map(o => (o.length ? o.join('.') : '_')).join('-') : '';
+    history.replaceState(null, '', `#/${state.weapon.id}/${state.mode}/${p}${a}${a && state.iid ? '/' + state.iid : ''}`);
   }
-  if (!lists?.length) throw new Error("No lists found in that file.");
-  return lists.map(l => ({
-    srcId: pick(l, "Id") != null ? String(pick(l, "Id")) : null,
-    name: String(pick(l, "Name", "title") ?? "Imported list"),
-    type: Number(pick(l, "Type")) || 0,
-    tasks: (pick(l, "Tasks", "items") ?? []).map(normTask),
+
+  function readHash() {
+    let [, id, mode, p, a, iid] = location.hash.split('/');
+    state.iid = /^\d+$/.test(iid || '') ? iid : null;
+    if (!id && window.RS_START) id = window.RS_START; // a weapon's own page, /w/<id>/
+    if (!id) return;
+    if (['all', 'pve', 'pvp'].includes(mode)) state.mode = mode;
+    const picks = (p || '').split('-').map(x => (x === '_' || x === '' ? null : Number(x)));
+    const avail = a ? a.split('-').map(x => (x === '_' || x === '' ? [] : x.split('.').map(Number))) : null;
+    loadWeapon(decodeURIComponent(id), picks, avail);
+  }
+
+  // ---------- Search ----------
+
+  const q = $('#q'), list = $('#results'), box = $('.search');
+  let hits = [], active = -1;
+
+  function norm(s) { return s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g, ''); }
+
+  function search() {
+    const term = norm(q.value.trim());
+    if (!term) { closeList(); return; }
+    hits = state.index
+      .filter(w => norm(w.name).includes(term))
+      .sort((a, b) => (norm(b.name).startsWith(term) - norm(a.name).startsWith(term)) || b.n - a.n)
+      .slice(0, 30);
+    active = hits.length ? 0 : -1;
+    drawList();
+  }
+
+  function drawList() {
+    list.innerHTML = hits.length ? hits.map((w, i) =>
+      `<li role="option" id="opt-${i}" aria-selected="${i === active}" data-i="${i}">
+        <img src="${w.icon ? BUNGIE + w.icon : ''}" alt="" loading="lazy">
+        <span><span class="r-name">${esc(w.name)}</span><br><span class="r-type">${esc(w.type)}${w.c ? ' · Craftable' : ''}</span></span>
+        <span class="r-count">${w.n ? `${w.n} rolls` : w.est ? 'estimated' : 'no data'}</span>
+      </li>`).join('') : '<li aria-disabled="true">No weapons match that name.</li>';
+    list.hidden = false;
+    box.setAttribute('aria-expanded', 'true');
+    q.setAttribute('aria-activedescendant', active >= 0 ? `opt-${active}` : '');
+    list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function closeList() { list.hidden = true; box.setAttribute('aria-expanded', 'false'); }
+
+  function choose(i) {
+    const w = hits[i];
+    if (!w) return;
+    q.value = '';
+    closeList();
+    state.picks = [];
+    location.hash = `/${w.id}/${state.mode}/`;
+  }
+
+  q.addEventListener('input', search);
+  q.addEventListener('keydown', e => {
+    if (list.hidden) return;
+    if (e.key === 'ArrowDown') { active = Math.min(hits.length - 1, active + 1); drawList(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { active = Math.max(0, active - 1); drawList(); e.preventDefault(); }
+    else if (e.key === 'Enter') { choose(active); e.preventDefault(); }
+    else if (e.key === 'Escape') closeList();
+  });
+  list.addEventListener('mousedown', e => {
+    const li = e.target.closest('li[data-i]');
+    if (li) { e.preventDefault(); choose(Number(li.dataset.i)); }
+  });
+  q.addEventListener('blur', () => setTimeout(closeList, 100));
+  window.addEventListener('hashchange', readHash);
+
+  // ---------- Controls ----------
+
+  document.querySelectorAll('.modes button').forEach(b => b.addEventListener('click', () => {
+    state.mode = b.dataset.mode;
+    render();
+    writeHash();
   }));
-}
-async function dataUrlToCompressed(url) {
-  const blob = await (await fetch(url)).blob();
-  return compressImage(blob);
-}
-$("#import-file").onchange = async e => {
-  const file = e.target.files[0]; e.target.value = "";
-  if (!file) return;
-  let lists;
-  try { lists = normImport(JSON.parse(await file.text())); }
-  catch (err) { return toast("Couldn't read that file: " + err.message, { error: true, ms: 7000 }); }
-  const taskCount = lists.reduce((n, l) => n + l.tasks.length, 0);
-  const mode = await choiceModal("Import",
-    `Found <b>${lists.length}</b> list${lists.length === 1 ? "" : "s"} with <b>${taskCount}</b> task${taskCount === 1 ? "" : "s"}.<br><br>
-     Lists are matched to your existing lists by name; unmatched lists are created new.
-     For tasks that already exist (same title), do you want to <b>replace</b> them with the imported version, or <b>merge</b> (keep yours, add any new notes)?`,
-    [{ label: "Cancel", value: null }, { label: "Merge", value: "merge" }, { label: "Replace", value: "replace", cls: "primary" }]);
-  if (!mode) return;
-  toast("Importing…");
-  try {
-    let added = 0, replaced = 0, merged = 0, newLists = 0, imgs = 0, skippedImgs = 0;
-    const validId = id => id && !id.includes("/") && id.length <= 200;
-    for (const il of lists) {
-      const nm = il.name.trim().toLowerCase();
-      const target = allAccessibleLists().find(x => canEdit(x) && (x.id === il.srcId || (il.srcId && x.uuid === il.srcId))) ||
-                     allAccessibleLists().find(x => canEdit(x) && x.name.trim().toLowerCase() === nm);
-      let lid = target?.id;
-      if (!lid) {
-        const ref = await addDoc(listCol(), { name: il.name, uuid: validId(il.srcId) ? il.srcId : newId(), type: il.type, ownerId: S.user.uid, ownerEmail: S.email, ownerName: S.user.displayName || "", sharedEmails: [], roles: {}, createdAt: Date.now() + newLists });
-        lid = ref.id; newLists++;
-      }
-      const existing = target ? tasksOf(lid) : [];
-      const ops = [];
-      for (const t of il.tasks) {
-        const { srcId, _images, _skippedImages, ...data } = t;
-        skippedImgs += _skippedImages;
-        const match = existing.find(x => srcId && x.id === srcId) ||
-                      existing.find(x => (x.title || "").trim().toLowerCase() === data.title.trim().toLowerCase());
-        let writeId = null, writeImages = false;
-        if (!match) {
-          writeId = validId(srcId) ? srcId : newId();
-          data.imageCount = _images.length;
-          ops.push(() => setDoc(doc(db, "lists", lid, "tasks", writeId), data)); added++; writeImages = true;
-        } else if (mode === "replace") {
-          writeId = match.id;
-          const keepImgs = !_images.length;
-          data.imageCount = keepImgs ? (match.imageCount || 0) : _images.length;
-          ops.push(async () => {
-            if (!keepImgs) {
-              const old = await getDocs(query(imgCol(lid), where("taskId", "==", match.id)));
-              await Promise.all(old.docs.map(x => deleteDoc(x.ref)));
-            }
-            await setDoc(doc(db, "lists", lid, "tasks", match.id), data);
-          });
-          replaced++; writeImages = !keepImgs;
-        } else {
-          const haveIds = new Set((match.notes || []).map(n => n.id));
-          const haveTxt = new Set((match.notes || []).map(n => n.text));
-          const extra = data.notes.filter(n => !haveIds.has(n.id) && !haveTxt.has(n.text));
-          const patch = {};
-          if (extra.length) patch.notes = [...(match.notes || []), ...extra];
-          if (!match.description && data.description) patch.description = data.description;
-          if (!match.completionNote && data.completionNote) patch.completionNote = data.completionNote;
-          if (Object.keys(patch).length) { patch.updatedAt = Date.now(); ops.push(() => updateDoc(doc(db, "lists", lid, "tasks", match.id), patch)); merged++; }
-        }
-        if (writeImages && _images.length) {
-          const tid = writeId;
-          ops.push(async () => {
-            for (const url of _images) {
-              try { await addDoc(imgCol(lid), { taskId: tid, data: await dataUrlToCompressed(url), addedAt: Date.now(), addedBy: S.user.uid }); imgs++; }
-              catch (_) { skippedImgs++; }
-            }
-          });
-        }
-      }
-      for (let i = 0; i < ops.length; i += 20) await Promise.all(ops.slice(i, i + 20).map(f => f()));
+  $('#clear').addEventListener('click', () => {
+    state.picks = state.picks.map(() => null);
+    render();
+    writeHash();
+  });
+  $('#share').addEventListener('click', async () => {
+    const btn = $('#share');
+    try {
+      await navigator.clipboard.writeText(location.href);
+      btn.textContent = 'Link copied';
+    } catch {
+      btn.textContent = 'Copy the address bar instead';
     }
-    toast(`Import done: ${added} added${replaced ? `, ${replaced} replaced` : ""}${merged ? `, ${merged} merged` : ""}${newLists ? ` · ${newLists} new list${newLists === 1 ? "" : "s"}` : ""}${imgs ? ` · ${imgs} image${imgs === 1 ? "" : "s"}` : ""}.`, { ms: 8000 });
-    if (skippedImgs) toast(`${skippedImgs} image${skippedImgs === 1 ? "" : "s"} couldn't be imported (the file only had a PC file path, not the picture itself).`, { error: true, ms: 9000 });
-  } catch (err) { fail(err, "Import failed"); }
-};
+    setTimeout(() => { btn.textContent = 'Copy link to this roll'; }, 2000);
+  });
 
-/* =========================================================
-   Reminders & daily summary (run while the site is open)
-   ========================================================= */
-function checkReminders() {
-  if (!S.user) return;
-  const now = Date.now();
-  for (const [lid, m] of S.tasks) {
-    const l = listById(lid); if (!l) continue;
-    for (const t of m.values()) {
-      if (!t.reminderAt || t.reminderFired || t.reminderAt > now) continue;
-      if (t.reminderBy && t.reminderBy !== S.user.uid) continue;
-      const key = lid + "/" + t.id + "/" + t.reminderAt;
-      if (S.firedLocal.has(key)) continue;
-      S.firedLocal.add(key);
-      if (!t.solved || S.settings.notifyCompleted) notify(`Reminder: ${t.title}`, l.name, () => openTask(lid, t.id));
-      if (canEdit(l)) updateDoc(doc(db, "lists", lid, "tasks", t.id), { reminderFired: true }).catch(() => { });
-    }
-  }
-  if (S.settings.dailySummary && new Date().getHours() >= 7) {
-    const k = `lf_summary_${S.user.uid}`;
-    let last = null; try { last = localStorage.getItem(k); } catch (_) { }
-    const td = todayStr();
-    const ls = allAccessibleLists();
-    if (last !== td && ls.length && ls.every(l => S.loaded.has(l.id))) {
-      try { localStorage.setItem(k, td); } catch (_) { }
-      const due = [];
-      for (const l of allAccessibleLists()) for (const t of tasksOf(l.id)) if (t.dueDate === td && !t.solved) due.push(t.title);
-      notify(due.length ? `Today: ${due.length} task${due.length === 1 ? "" : "s"} due` : "Nothing due today 🎉",
-        due.slice(0, 6).join(", ") + (due.length > 6 ? "…" : ""), () => go({ type: "today" }));
-    }
-  }
-}
-setInterval(checkReminders, 30000);
-// Re-render at midnight so "Today" and due labels stay correct
-let lastDay = todayStr();
-setInterval(() => { if (todayStr() !== lastDay) { lastDay = todayStr(); mountedKey = null; renderAll(); } }, 60000);
+  window.RollFavs?.wire(() => {
+    if (state.weapon) $('#w-name').innerHTML = esc(state.weapon.name) + ' ' + RollFavs.button(state.weapon.id, state.weapon.name);
+  });
+
+  const tip = $('#tip');
+  if (tip && !/YOUR-NAME/.test(tip.getAttribute('href'))) tip.hidden = false;
+
+  init();
+})();
