@@ -1,166 +1,439 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>D2 Roll Check · Destiny 2 God Roll Checker and Weapon Roll Scorer</title>
-  <meta name="description" content="Check if your Destiny 2 weapon is a god roll. Pick its perks and get a score out of 100 based on community recommended rolls and what players actually use, or sign in to score your whole vault.">
-  <link rel="canonical" href="https://d2rollcheck.com/">
-  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
-  <link rel="icon" href="/icon-48.png" sizes="48x48" type="image/png">
-  <link rel="icon" href="/icon-96.png" sizes="96x96" type="image/png">
-  <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/icon-180.png">
-  <meta name="theme-color" content="#0e0f11">
-  <!-- Link preview for Discord, Reddit, iMessage and so on -->
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="D2 Roll Check">
-  <meta property="og:title" content="D2 Roll Check · Destiny 2 God Roll Checker and Weapon Roll Scorer">
-  <meta property="og:description" content="Check if your Destiny 2 weapon is a god roll. Pick its perks and get a score out of 100 based on community recommended rolls and what players actually use, or sign in to score your whole vault.">
-  <meta property="og:url" content="https://d2rollcheck.com/">
-  <meta property="og:image" content="https://d2rollcheck.com/og.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="D2 Roll Check: Fatebringer scoring 100 out of 100, God roll">
-  <meta name="twitter:card" content="summary_large_image">
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "WebApplication",
-    "name": "D2 Roll Check",
-    "url": "https://d2rollcheck.com/",
-    "description": "Destiny 2 god roll checker. Score any weapon roll against community recommended rolls and real usage data.",
-    "applicationCategory": "GameApplication",
-    "operatingSystem": "Any",
-    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
-  }
-  </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=5">
-  <script>
-    // Bungie sign-in returned to this page instead of the inventory page: pass it along
-    if (/[?&]code=/.test(location.search)) location.replace('inventory.html' + location.search);
-  </script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spruced List</title>
+<meta name="description" content="Spruced List — simple task lists you can keep private or share.">
+<meta name="theme-color" content="#0e0f11">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%233ea57a'/><path d='M16 5l-6 7.5h3.6L8.5 19h4.3L7.5 25h17l-5.3-6h4.3l-5.1-6.5H22z' fill='white'/><rect x='14.7' y='24' width='2.6' height='4' rx='.6' fill='white'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+<style>
+:root{
+  --bg:#0e0f11; --sidebar:#121316; --surface:#16171a; --surface-2:#1c1d21; --hover:#1f2125; --active:#25272c;
+  --border:#232529; --border-2:#2e3035; --text:#ececef; --text-2:#b3b5bc; --muted:#80838c; --faint:#5b5e66;
+  --accent:#3ea57a; --accent-hover:#4ab588; --accent-soft:rgba(62,165,122,.14); --accent-text:#5fc497;
+  --danger:#e5484d; --danger-soft:rgba(229,72,77,.12);
+  --high:#e5484d; --medium:#e39b37; --low:#6f737c;
+  --r:8px; --r-sm:6px;
+  --shadow:0 12px 40px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
+  --font:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.45;color-scheme:dark;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:none;background:none;padding:0}
+button:disabled{cursor:default;opacity:.45}
+input,textarea,select{font:inherit;color:var(--text)}
+::selection{background:rgba(62,165,122,.35)}
+.hidden{display:none!important}
+.ic{flex-shrink:0;display:block}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#2a2c31;border-radius:10px;border:3px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:#3a3d43;background-clip:content-box}
+
+/* ---------- controls ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:var(--r-sm);
+  background:var(--surface-2);border:1px solid var(--border-2);color:var(--text);font-weight:500;font-size:13px;white-space:nowrap;transition:background .12s,border-color .12s}
+.btn:hover:not(:disabled){background:var(--active);border-color:#3a3d43}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.danger:hover:not(:disabled){background:#ee5b5f}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--text-2)}
+.btn.ghost:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.btn.lg{height:38px;padding:0 16px;font-size:14px}
+.btn.block{width:100%}
+.icon-btn{width:30px;height:30px;border-radius:var(--r-sm);display:inline-flex;align-items:center;justify-content:center;color:var(--muted);transition:background .12s,color .12s}
+.icon-btn:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.input{width:100%;height:34px;padding:0 10px;background:var(--surface);border:1px solid var(--border-2);border-radius:var(--r-sm);outline:none;transition:border-color .12s,box-shadow .12s}
+.input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.input::placeholder,textarea::placeholder{color:var(--faint)}
+textarea.input{height:auto;padding:8px 10px;resize:vertical;min-height:64px}
+select.input{appearance:none;padding-right:28px;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2380838c' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 8px center;background-size:14px}
+input[type=date].input,input[type=datetime-local].input{width:auto;min-width:150px}
+kbd{font-family:var(--font);font-size:11px;color:var(--muted);border:1px solid var(--border-2);border-bottom-width:2px;border-radius:4px;padding:0 5px;line-height:16px;background:var(--surface)}
+.seg{display:inline-flex;background:var(--surface);border:1px solid var(--border-2);border-radius:var(--r-sm);padding:2px;gap:2px}
+.seg button{height:26px;padding:0 10px;border-radius:4px;font-size:13px;font-weight:500;color:var(--muted)}
+.seg button:hover:not(:disabled){color:var(--text)}
+.seg button.on{background:var(--active);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.switch{position:relative;display:inline-block;width:34px;height:20px;flex-shrink:0}
+.switch input{opacity:0;width:0;height:0;position:absolute}
+.switch span{position:absolute;inset:0;background:#33363c;border-radius:20px;cursor:pointer;transition:background .15s}
+.switch span:before{content:"";position:absolute;width:14px;height:14px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .15s}
+.switch input:checked+span{background:var(--accent)}
+.switch input:checked+span:before{transform:translateX(14px)}
+.switch input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.switch input:disabled+span{opacity:.5;cursor:default}
+
+/* ---------- auth ---------- */
+#auth{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;
+  background:radial-gradient(ellipse at 50% -10%,rgba(62,165,122,.10),transparent 60%),var(--bg)}
+.auth-card{width:100%;max-width:360px}
+.auth-logo{display:flex;align-items:center;gap:10px;justify-content:center;margin-bottom:28px}
+.auth-logo .mark{width:36px;height:36px}
+.auth-logo span{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.auth-box{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px}
+.auth-box h1{font-size:18px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+.auth-box .sub{color:var(--muted);margin:0 0 22px;font-size:13px}
+.auth-box label{display:block;font-size:12px;font-weight:500;color:var(--text-2);margin:12px 0 6px}
+.auth-box .input{height:38px}
+.auth-box .btn.lg{width:100%;margin-top:18px}
+.google{width:100%;gap:10px}
+.or{display:flex;align-items:center;gap:12px;color:var(--faint);font-size:12px;margin:18px 0 4px}
+.or:before,.or:after{content:"";flex:1;height:1px;background:var(--border)}
+.auth-err{color:var(--danger);font-size:13px;margin-top:12px;min-height:0}
+.auth-err:empty{display:none}
+.auth-foot{display:flex;justify-content:space-between;margin-top:16px;font-size:13px}
+.link{color:var(--accent-text);font-weight:500}
+.link:hover{text-decoration:underline}
+
+/* ---------- layout ---------- */
+#app{display:flex;height:100%}
+.sidebar{width:248px;flex-shrink:0;background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
+.side-top{padding:16px 12px 8px}
+.logo{display:flex;align-items:center;gap:9px;padding:4px 8px 14px}
+.logo .mark{width:26px;height:26px}
+.logo span{font-weight:600;font-size:15px;letter-spacing:-.01em}
+.mark{display:block;color:var(--accent)}
+.side-scroll{flex:1;overflow-y:auto;padding:0 12px 12px}
+.nav{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 8px;border-radius:var(--r-sm);color:var(--text-2);font-weight:500;text-align:left;transition:background .1s,color .1s}
+.nav:hover{background:var(--hover);color:var(--text)}
+.nav.active{background:var(--active);color:var(--text)}
+.nav .ic{color:var(--muted)}
+.nav.active .ic{color:var(--accent-text)}
+.nav .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav .count{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+.nav .sub{display:block;font-size:11px;color:var(--faint);font-weight:400;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav.two{height:40px}
+.dot{width:8px;height:8px;border-radius:2px;flex-shrink:0;background:var(--faint)}
+.nav.active .dot{background:var(--accent)}
+.side-head{display:flex;align-items:center;justify-content:space-between;padding:18px 8px 6px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.side-head .icon-btn{width:22px;height:22px;margin-right:-4px}
+.side-empty{font-size:12px;color:var(--faint);padding:4px 8px}
+.verify{margin:4px 0;padding:10px;border:1px solid var(--border-2);border-radius:var(--r-sm);font-size:12px;color:var(--muted);line-height:1.5}
+.verify .links{display:flex;gap:12px;margin-top:6px}
+.side-bottom{border-top:1px solid var(--border);padding:10px 12px 12px;display:flex;flex-direction:column;gap:2px}
+.tip-row{padding:2px 0 8px}
+.account{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;border-radius:var(--r-sm);text-align:left}
+.account:hover{background:var(--hover)}
+.avatar{width:24px;height:24px;border-radius:50%;background:var(--accent-soft);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex-shrink:0}
+.account .em{flex:1;min-width:0;font-size:13px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.main{flex:1;overflow-y:auto;min-width:0;transition:margin-right .2s}
+.topbar{display:none;align-items:center;gap:8px;height:52px;padding:0 12px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--bg);z-index:5}
+.topbar .t{font-weight:600}
+.page{max-width:820px;margin:0 auto;padding:40px 40px 80px}
+
+/* ---------- list view ---------- */
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px}
+.head-main{min-width:0;flex:1}
+.eyebrow{font-size:12px;color:var(--muted);margin-bottom:4px;font-weight:500}
+.title{font-size:24px;font-weight:600;letter-spacing:-.02em;margin:0;line-height:1.25;word-break:break-word}
+input.title{width:100%;background:transparent;border:1px solid transparent;border-radius:var(--r-sm);padding:2px 6px;margin-left:-7px;outline:none}
+input.title:hover{border-color:var(--border-2)}
+input.title:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.subline{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:13px;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:11px;background:var(--surface-2);border:1px solid var(--border-2);font-size:12px;color:var(--text-2)}
+.pill.warn{color:#e9b26b}
+.head-actions{display:flex;gap:6px;flex-shrink:0;padding-top:2px}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.search{position:relative;width:220px}
+.search .ic{position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--faint);pointer-events:none}
+.search .input{padding-left:30px;padding-right:30px;height:32px}
+.search kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%)}
+.search .input:focus~kbd,.search .input:not(:placeholder-shown)~kbd{display:none}
+
+.rows{border-top:1px solid var(--border)}
+.row{display:flex;align-items:flex-start;gap:12px;padding:10px 8px;border-bottom:1px solid var(--border);border-radius:0;position:relative;transition:background .08s}
+.row:hover{background:var(--surface)}
+.row.sel{background:var(--surface-2)}
+.row.sel:before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--accent)}
+.chk{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--low);flex-shrink:0;margin-top:1px;display:flex;align-items:center;justify-content:center;color:transparent;transition:background .12s,border-color .12s,color .12s}
+.chk.p-medium{border-color:var(--medium)} .chk.p-high{border-color:var(--high)}
+.chk.p-medium{background:rgba(227,155,55,.08)} .chk.p-high{background:rgba(229,72,77,.08)}
+.chk:hover:not(:disabled){color:var(--muted)}
+.chk.p-medium:hover:not(:disabled){color:var(--medium)} .chk.p-high:hover:not(:disabled){color:var(--high)}
+.done .chk,.chk.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.done .chk:hover:not(:disabled),.chk.on:hover:not(:disabled){color:#fff}
+.row-body{flex:1;min-width:0;cursor:pointer}
+.row-title{display:flex;align-items:center;gap:6px;color:var(--text);word-break:break-word}
+.done .row-title{color:var(--faint);text-decoration:line-through;text-decoration-color:#4a4d55}
+.pin{color:var(--accent-text);display:inline-flex}
+.row-meta{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:3px;font-size:12px;color:var(--muted)}
+.row-meta span{display:inline-flex;align-items:center;gap:4px;min-width:0}
+.row-meta .ic{color:var(--faint)}
+.m-pri.p-high,.m-pri.p-high .ic{color:var(--high)} .m-pri.p-medium,.m-pri.p-medium .ic{color:var(--medium)}
+.m-due.today,.m-due.today .ic{color:var(--accent-text)} .m-due.over,.m-due.over .ic{color:var(--danger)}
+.m-cnote{color:var(--text-2)!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.row-more{opacity:0;margin:-5px -4px -5px 0}
+.row:hover .row-more,.row-more:focus-visible,.row.sel .row-more{opacity:1}
+.ctr{display:flex;align-items:center;gap:2px;margin:-4px 0;font-size:13px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.ctr .icon-btn{width:26px;height:26px}
+.ctr span{min-width:44px;text-align:center}
+
+.add-row{display:flex;align-items:center;gap:12px;padding:10px 8px;border-bottom:1px solid var(--border);color:var(--muted)}
+.add-row .ic{color:var(--accent-text)}
+.add-row input{flex:1;background:transparent;border:none;outline:none;padding:0;height:20px;min-width:0}
+.add-row input::placeholder{color:var(--muted)}
+.add-row:focus-within{background:var(--surface)}
+.add-row:focus-within input::placeholder{color:var(--faint)}
+.add-row select{height:26px;font-size:12px;width:auto;max-width:160px}
+.add-hint{font-size:12px;color:var(--faint);display:none;white-space:nowrap}
+.add-row:focus-within .add-hint{display:inline}
+
+.group{font-size:12px;font-weight:600;color:var(--muted);padding:22px 8px 8px;display:flex;align-items:center;gap:8px}
+.group.over{color:var(--danger)}
+.group .n{color:var(--faint);font-weight:500}
+.empty{text-align:center;padding:48px 16px 40px;color:var(--muted)}
+.empty .ic{margin:0 auto 12px;color:var(--faint)}
+.empty .t{color:var(--text-2);font-weight:500;margin-bottom:4px}
+.empty .d{font-size:13px}
+.loading{color:var(--muted);padding:40px 8px}
+
+/* ---------- drawer ---------- */
+.drawer{position:fixed;top:0;right:0;bottom:0;width:460px;max-width:100%;background:var(--sidebar);border-left:1px solid var(--border);
+  box-shadow:-20px 0 50px rgba(0,0,0,.35);display:flex;flex-direction:column;z-index:30;transform:translateX(100%);transition:transform .2s ease}
+.drawer.open{transform:none}
+@media (min-width:1280px){ body.drawer-open .main{margin-right:460px} .drawer{box-shadow:none} }
+.dr-head{display:flex;align-items:center;gap:8px;height:52px;padding:0 10px 0 18px;border-bottom:1px solid var(--border);flex-shrink:0}
+.dr-head .crumb{flex:1;min-width:0;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dr-body{flex:1;overflow-y:auto;padding:18px 22px 40px}
+.dr-ro{display:flex;align-items:center;gap:8px;font-size:12px;color:#e9b26b;background:rgba(233,178,107,.08);border:1px solid rgba(233,178,107,.2);border-radius:var(--r-sm);padding:8px 10px;margin-bottom:14px}
+.dr-title{width:100%;background:transparent;border:none;outline:none;resize:none;font-size:20px;font-weight:600;letter-spacing:-.015em;line-height:1.3;padding:0;overflow:hidden}
+.dr-desc{width:100%;background:transparent;border:none;outline:none;resize:none;color:var(--text-2);padding:0;margin-top:8px;min-height:22px;overflow:hidden;line-height:1.55}
+.props{margin:18px 0 4px;border-top:1px solid var(--border);padding-top:8px}
+.prop{display:flex;align-items:flex-start;gap:12px;min-height:40px;padding:4px 0}
+.prop-l{width:104px;flex-shrink:0;display:flex;align-items:center;gap:8px;height:32px;color:var(--muted);font-size:13px}
+.prop-l .ic{color:var(--faint)}
+.prop-v{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-height:32px}
+.chip{height:26px;padding:0 9px;border-radius:13px;border:1px solid var(--border-2);background:var(--surface);font-size:12px;color:var(--text-2);display:inline-flex;align-items:center;gap:5px}
+.chip:hover:not(:disabled){border-color:#3a3d43;color:var(--text);background:var(--surface-2)}
+.prop-v .input{height:30px;width:auto}
+.prop-v .x{width:26px;height:26px}
+.ctr-grid{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;width:100%;font-size:13px;color:var(--muted)}
+.ctr-grid .input{height:30px;width:100%;max-width:140px}
+.stepper{justify-self:start;display:inline-flex;align-items:center;border:1px solid var(--border-2);border-radius:var(--r-sm);background:var(--surface);height:30px}
+.stepper button{width:28px;height:28px;color:var(--text-2)}
+.stepper button:hover:not(:disabled){color:var(--text);background:var(--hover)}
+.stepper input{width:64px;text-align:center;background:transparent;border:none;outline:none;height:28px;font-variant-numeric:tabular-nums}
+.inline-check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2);cursor:pointer}
+.inline-check input{accent-color:var(--accent);width:14px;height:14px;margin:0}
+.sec{margin-top:22px}
+.sec-h{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:10px}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px}
+.thumb{width:84px;height:84px;border-radius:var(--r-sm);overflow:hidden;position:relative;background:var(--surface);border:1px solid var(--border);cursor:zoom-in}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb .rm{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.65);color:#fff;display:none;align-items:center;justify-content:center}
+.thumb:hover .rm{display:flex}
+.add-thumb{width:84px;height:84px;border-radius:var(--r-sm);border:1px dashed var(--border-2);color:var(--faint);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px}
+.add-thumb:hover{border-color:var(--accent);color:var(--accent-text)}
+.note{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+.note:first-child{padding-top:0}
+.note .avatar{width:22px;height:22px;font-size:11px;margin-top:1px}
+.note-b{flex:1;min-width:0}
+.note-meta{font-size:12px;color:var(--faint);margin-bottom:2px}
+.note-meta b{color:var(--text-2);font-weight:500}
+.note-text{white-space:pre-wrap;word-break:break-word;line-height:1.5}
+.note .icon-btn{width:24px;height:24px;opacity:0}
+.note:hover .icon-btn{opacity:1}
+.composer{margin-top:10px;border:1px solid var(--border-2);border-radius:var(--r);background:var(--surface);transition:border-color .12s,box-shadow .12s}
+.composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.composer textarea{width:100%;background:transparent;border:none;outline:none;resize:none;padding:10px 12px 4px;min-height:40px;line-height:1.5;display:block}
+.composer .bar{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 6px 12px;font-size:11px;color:var(--faint)}
+.composer .btn{height:26px;font-size:12px;padding:0 10px}
+.dr-foot{margin-top:28px;font-size:12px;color:var(--faint);line-height:1.6}
+.scrim{display:none}
+
+/* ---------- menus, modals, toasts ---------- */
+.menu{position:fixed;z-index:60;background:var(--surface-2);border:1px solid var(--border-2);border-radius:var(--r);padding:4px;min-width:200px;box-shadow:var(--shadow)}
+.menu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;height:30px;padding:0 8px;border-radius:5px;font-size:13px;color:var(--text)}
+.menu button .ic{color:var(--muted)}
+.menu button:hover{background:var(--active)}
+.menu button.danger,.menu button.danger .ic{color:var(--danger)}
+.menu button .k{margin-left:auto;font-size:11px;color:var(--faint)}
+.menu-sep{height:1px;background:var(--border-2);margin:4px -4px}
+.menu-label{font-size:11px;color:var(--faint);padding:6px 8px 2px;font-weight:500}
+.modal-back{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;z-index:50;padding:12vh 16px 16px;animation:fade .12s}
+.modal{background:var(--surface-2);border:1px solid var(--border-2);border-radius:12px;width:100%;max-width:420px;max-height:76vh;overflow-y:auto;box-shadow:var(--shadow);animation:pop .14s ease}
+.modal-in{padding:20px}
+.modal h2{margin:0 0 6px;font-size:16px;font-weight:600}
+.modal p{color:var(--text-2);margin:0 0 14px;line-height:1.55;font-size:13px}
+.modal .input{margin-top:4px}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.lightbox{max-width:min(92vw,1100px);background:transparent;border:none;box-shadow:none}
+.lightbox img{max-width:100%;max-height:80vh;display:block;margin:0 auto;border-radius:var(--r)}
+@keyframes fade{from{opacity:0}} @keyframes pop{from{opacity:0;transform:translateY(6px) scale(.98)}}
+.share-add{display:flex;gap:6px}
+.share-add .input{flex:1;margin:0}
+.share-add select.input{flex:0 0 auto;width:auto;margin:0}
+.people{margin-top:14px}
+.person{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)}
+.person .em{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.person select.input{width:auto;height:28px;font-size:12px;margin:0}
+.hint{color:var(--muted);font-size:12px;margin-top:12px;line-height:1.5}
+#toasts{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;z-index:80;pointer-events:none}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:14px;background:#26282d;border:1px solid #34373d;color:var(--text);padding:9px 10px 9px 14px;border-radius:var(--r);font-size:13px;box-shadow:var(--shadow);max-width:min(560px,92vw);animation:pop .16s ease}
+.toast.err{border-color:rgba(229,72,77,.5)}
+.toast .msg{flex:1;min-width:0}
+.toast .act{color:var(--accent-text);font-weight:600;padding:2px 6px;border-radius:4px}
+.toast .act:hover{background:var(--active)}
+.toast.click{cursor:pointer}
+#confetti{position:fixed;inset:0;pointer-events:none;z-index:90}
+
+/* ---------- settings ---------- */
+.settings h1{font-size:24px;font-weight:600;letter-spacing:-.02em;margin:0 0 24px}
+.card{border:1px solid var(--border);border-radius:10px;background:var(--surface);margin-bottom:20px}
+.card-h{padding:14px 18px 0;font-size:13px;font-weight:600}
+.card-d{padding:2px 18px 0;font-size:12px;color:var(--muted)}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:14px 18px;border-top:1px solid var(--border)}
+.card-h+.srow,.card-d+.srow{border-top:none}
+.srow .t{font-weight:500}
+.srow .d{color:var(--muted);font-size:12px;margin-top:2px}
+.srow select.input{width:150px}
+.srow-controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.ex-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px 18px;border-top:1px solid var(--border)}
+.ex-grid label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:500}
+.ex-actions{display:flex;gap:8px;flex-wrap:wrap;padding:0 18px 16px}
+.note-line{padding:0 18px 14px;font-size:12px;color:var(--faint)}
+
+/* ---------- tip jar (same coin as D2 Roll Check) ---------- */
+.tip{display:inline-flex;align-items:center;height:30px;text-decoration:none;font-weight:600;font-size:12px;letter-spacing:.02em;
+  padding:0 12px;border:1px solid rgba(233,180,76,.55);border-radius:var(--r-sm);color:#e9b44c}
+.tip:hover{background:#e9b44c;color:#0e0f11;border-color:#e9b44c}
+/* Tip jar: an engraved gold coin. Every few seconds it is flicked up, spins, catches the light,
+   lands with a little squash and throws off sparkles. Hovering keeps it spinning in the air. */
+.tip { position: relative; padding-left: 2.25rem; transition: background .2s, color .2s; }
+.tip::before, .tip::after { content: ''; position: absolute; pointer-events: none; background-repeat: no-repeat; background-size: contain; }
+.tip::before {
+  left: 0.65rem; top: 50%; width: 1.05rem; height: 1.05rem; margin-top: -0.525rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E %3ClinearGradient id='a' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23fff4cf'/%3E%3Cstop offset='.3' stop-color='%23f6c860'/%3E%3Cstop offset='.68' stop-color='%23cf8f22'/%3E%3Cstop offset='1' stop-color='%237d4f0e'/%3E%3C/linearGradient%3E %3ClinearGradient id='b' x1='1' y1='1' x2='0' y2='0'%3E%3Cstop offset='0' stop-color='%23fff0bf'/%3E%3Cstop offset='.35' stop-color='%23eab54a'/%3E%3Cstop offset='1' stop-color='%239a6514'/%3E%3C/linearGradient%3E%3C/defs%3E %3Ccircle cx='16' cy='16' r='15.2' fill='url%28%23a%29' stroke='%236e440c' stroke-width='.8'/%3E %3Ccircle cx='16' cy='16' r='11.6' fill='url%28%23b%29'/%3E %3Ccircle cx='16' cy='16' r='11.6' fill='none' stroke='%23fff6d8' stroke-opacity='.45' stroke-width='.6' stroke-dasharray='1.2 1.6'/%3E %3Cpath d='M16 7.6 18.1 13.9 24.4 16 18.1 18.1 16 24.4 13.9 18.1 7.6 16 13.9 13.9Z' fill='url%28%23a%29' stroke='%237d4f0e' stroke-width='.5'/%3E %3Cpath d='M5.6 12.4A11 11 0 0 1 12.6 5.2' fill='none' stroke='%23fff' stroke-opacity='.85' stroke-width='1.5' stroke-linecap='round'/%3E %3C/svg%3E");
+  filter: drop-shadow(0 1px 1px rgba(0,0,0,.6));
+  animation: tip-toss 6s linear 1s infinite;
+}
+.tip::after {
+  left: calc(0.65rem + 0.525rem - 1.2rem); top: 50%; width: 2.4rem; height: 2.4rem; margin-top: -1.2rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cg fill='%23ffe3a1'%3E %3Cpath d='M10 14 11.2 18.8 16 20 11.2 21.2 10 26 8.8 21.2 4 20 8.8 18.8Z'/%3E %3Cpath d='M52 8 53 12 57 13 53 14 52 18 51 14 47 13 51 12Z'/%3E %3Cpath d='M56 44 57.4 49.6 63 51 57.4 52.4 56 58 54.6 52.4 49 51 54.6 49.6Z'/%3E %3Cpath d='M12 50 12.8 53.2 16 54 12.8 54.8 12 58 11.2 54.8 8 54 11.2 53.2Z'/%3E %3Ccircle cx='33' cy='4' r='1.6'/%3E%3Ccircle cx='3' cy='38' r='1.2'/%3E%3Ccircle cx='61' cy='30' r='1.3'/%3E%3C/g%3E%3C/svg%3E");
+  opacity: 0; transform: scale(.3);
+  animation: tip-spark 6s ease-out 1s infinite;
+}
+@keyframes tip-toss {
+  0%, 56%  { transform: perspective(80px) translate(0, 0) rotateY(0deg); animation-timing-function: cubic-bezier(.2,.7,.3,1); }
+  58%      { transform: perspective(80px) translate(0, 1px) scale(1.08, .88) rotateY(0deg); animation-timing-function: cubic-bezier(.15,.75,.35,1); }
+  65%      { transform: perspective(80px) translate(2px, -17px) rotateY(540deg); filter: drop-shadow(0 0 5px rgba(255,214,120,.9)) brightness(1.3); animation-timing-function: cubic-bezier(.6,0,.85,.4); }
+  72%      { transform: perspective(80px) translate(0, 0) rotateY(1080deg) scale(1.15, .8); filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); animation-timing-function: cubic-bezier(.2,.7,.3,1); }
+  75.5%    { transform: perspective(80px) translate(0, -4px) rotateY(1080deg) scale(.94, 1.06); animation-timing-function: cubic-bezier(.6,0,.85,.4); }
+  79%, 100% { transform: perspective(80px) translate(0, 0) rotateY(1080deg); }
+}
+@keyframes tip-spark {
+  0%, 71%  { opacity: 0; transform: scale(.3) rotate(0deg); }
+  74%      { opacity: 1; transform: scale(.9) rotate(12deg); }
+  84%, 100% { opacity: 0; transform: scale(1.25) rotate(25deg); }
+}
+.tip:hover::before { animation: tip-hover 1.4s cubic-bezier(.45,0,.55,1) infinite; filter: drop-shadow(0 0 1px #0e0f11) drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
+.tip:hover::after { animation: tip-twinkle 1.4s ease-in-out infinite; }
+@keyframes tip-hover {
+  0%, 100% { transform: perspective(80px) translateY(0) rotateY(0deg); }
+  50%      { transform: perspective(80px) translateY(-5px) rotateY(360deg); }
+}
+@keyframes tip-twinkle {
+  0%, 100% { opacity: 0; transform: scale(.7) rotate(0deg); filter: brightness(.6); }
+  50%      { opacity: .9; transform: scale(1) rotate(20deg); filter: brightness(.6); }
+}
+@media (prefers-reduced-motion: reduce) { .tip::before, .tip::after { animation: none !important; } }
+
+
+
+/* ---------- mobile ---------- */
+@media (max-width:820px){
+  .sidebar{position:fixed;inset:0 auto 0 0;z-index:40;transform:translateX(-100%);transition:transform .2s;width:280px}
+  body.nav-open .sidebar{transform:none;box-shadow:var(--shadow)}
+  body.nav-open .scrim,body.drawer-open .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:25}
+  body.nav-open .scrim{z-index:35}
+  .topbar{display:flex}
+  .page{padding:20px 16px 80px}
+  .head{flex-direction:column;gap:12px}
+  .search{width:150px}
+  .row-more{opacity:1}
+  .drawer{width:100%}
+  .dr-body{padding:16px 16px 40px}
+  .prop-l{width:88px}
+  .ex-grid{grid-template-columns:1fr}
+}
+</style>
 </head>
 <body>
-  <header class="top">
-    <div class="bar">
-      <a class="brand" href="./"><img src="icon.svg" alt="" width="26" height="26">D2 Roll Check</a>
-      <nav class="tabs" aria-label="Pages">
-        <a href="./" aria-current="page">Score a roll</a>
-        <a href="inventory.html">My inventory</a>
-        <a href="armor.html">Armor</a>
-        <a href="xur.html">Xûr</a>
-        <a href="compare.html">Compare</a>
-        <a href="guide.html">Guide</a>
-      </nav>
-      <a id="tip" class="tip" href="https://ko-fi.com/halolegend159" target="_blank" rel="noopener" hidden>Tip jar</a>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M16 5l-6 7.5h3.6L8.5 19h4.3L7.5 25h17l-5.3-6h4.3l-5.1-6.5H22z" fill="#fff"/><rect x="14.7" y="24" width="2.6" height="4" rx=".6" fill="#fff"/></symbol>
+</svg>
+
+<!-- ======== AUTH ======== -->
+<div id="auth" class="hidden">
+  <div class="auth-card">
+    <div class="auth-logo"><svg class="mark"><use href="#logo"/></svg><span>Spruced List</span></div>
+    <div class="auth-box">
+      <h1 id="auth-title">Welcome back</h1>
+      <p class="sub" id="auth-sub">Sign in to your lists.</p>
+      <button class="btn lg google" id="auth-google" type="button">
+        <svg width="16" height="16" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+        Continue with Google
+      </button>
+      <div class="or">or</div>
+      <form id="auth-form" novalidate>
+        <label for="auth-email">Email</label>
+        <input class="input" id="auth-email" type="email" autocomplete="email" required>
+        <label for="auth-pass">Password</label>
+        <input class="input" id="auth-pass" type="password" autocomplete="current-password" required minlength="6">
+        <button class="btn primary lg" id="auth-submit" type="submit">Sign in</button>
+      </form>
+      <div class="auth-err" id="auth-err"></div>
+      <div class="auth-foot">
+        <button class="link" id="auth-toggle" type="button">Create an account</button>
+        <button class="link" id="auth-forgot" type="button">Forgot password?</button>
+      </div>
     </div>
-  </header>
+  </div>
+</div>
 
-  <main id="app">
-    <section id="empty" class="hero">
-      <h1>Is your Destiny 2 roll worth keeping?</h1>
-      <p>Check any weapon for a god roll. Pick its perks, get a score out of 100.</p>
-    </section>
-
-    <div class="finder">
-      <div class="search" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-owns="results">
-        <label for="q" class="sr-only">Search weapons</label>
-        <input id="q" type="search" placeholder="Search a weapon, like Fatebringer or Rose" autocomplete="off" aria-autocomplete="list" aria-controls="results">
-        <ul id="results" role="listbox" hidden></ul>
-      </div>
-      <p id="status">Loading weapons…</p>
+<!-- ======== APP ======== -->
+<div id="app" class="hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="side-top">
+      <div class="logo"><svg class="mark"><use href="#logo"/></svg><span>Spruced List</span></div>
+      <button class="nav" id="nav-today"></button>
     </div>
-
-    <section class="home">
-      <div id="home-load" class="loader loader-sm" role="status"><div class="ld-rings" aria-hidden="true"><span></span><span></span><span></span><i></i></div><div class="loader-bar" aria-hidden="true"><i></i></div></div>
-      <div id="popular" hidden>
-        <h3>Most used right now</h3>
-        <ol id="pop-list" class="pop"></ol>
-      </div>
-
-      <div id="browse" class="browse" hidden>
-        <h3>Find a weapon</h3>
-        <p class="b-intro">Filter like your vault, then see which guns players actually use.</p>
-        <div class="b-filters">
-          <div class="b-group" data-f="s" role="group" aria-label="Slot"><span class="b-label">Slot</span></div>
-          <div class="b-group" data-f="e" role="group" aria-label="Damage type"><span class="b-label">Damage</span></div>
-          <div class="b-group" data-f="a" role="group" aria-label="Ammo"><span class="b-label">Ammo</span></div>
-          <div class="b-row">
-            <label class="field"><span>Type</span><select id="b-type"><option value="">All types</option></select></label>
-            <label class="field"><span>Frame</span><select id="b-frame"><option value="">All frames</option></select></label>
-            <label class="field"><span>Rank by</span>
-              <select id="b-sort">
-                <option value="all">Most used overall</option>
-                <option value="pve">Most used in PvE</option>
-                <option value="pvp">Most used in PvP</option>
-                <option value="rolls">Most recommended rolls</option>
-                <option value="name">Name</option>
-              </select>
-            </label>
-            <button type="button" id="b-clear" class="ghost">Clear</button>
-          </div>
-        </div>
-        <p id="b-count" class="b-count"></p>
-        <ol id="b-list" class="b-list"></ol>
-        <button type="button" id="b-more" class="ghost b-more" hidden>Show more</button>
-      </div>
-
-      <div id="by-type" hidden>
-        <h3>Most used by weapon type</h3>
-        <ul id="type-list" class="by-type"></ul>
-      </div>
-    </section>
-
-    <div id="w-skel" class="loader" role="status" hidden><div class="ld-rings" aria-hidden="true"><span></span><span></span><span></span><i></i></div><div class="loader-bar" aria-hidden="true"><i></i></div><p>Decrypting weapon…</p></div>
-
-    <section id="weapon" hidden>
-      <div class="layout">
-        <div class="perks-area">
-          <div class="weapon-head">
-            <img id="w-icon" alt="" width="72" height="72">
-            <div>
-              <h2 id="w-name"></h2>
-              <p id="w-type" class="muted"></p>
-            </div>
-            <div class="modes" role="radiogroup" aria-label="Activity">
-              <button role="radio" data-mode="all" aria-checked="true">All</button>
-              <button role="radio" data-mode="pve" aria-checked="false">PvE</button>
-              <button role="radio" data-mode="pvp" aria-checked="false">PvP</button>
-            </div>
-          </div>
-          <div id="columns" class="columns"></div>
-          <div id="perk-detail" class="perk-detail" aria-live="polite">
-            <p class="muted">Pick one perk per column. Gold dot: top pick. Gold ring: strong alternative.</p>
-          </div>
-          <div class="actions">
-            <button id="clear" class="ghost">Clear perks</button>
-            <button id="share" class="ghost">Copy link to this roll</button>
-            <button id="apply-game" class="ghost apply" hidden></button>
-            <span id="apply-game-msg" class="apply-msg" role="status" hidden></span>
-          </div>
-        </div>
-
-        <aside id="score" class="score" aria-live="polite"></aside>
-      </div>
-    </section>
+    <div class="side-scroll">
+      <div class="side-head"><span>My lists</span><button class="icon-btn" id="new-list" title="New list"></button></div>
+      <div id="my-lists"></div>
+      <div class="side-head"><span>Shared with me</span></div>
+      <div id="shared-lists"></div>
+    </div>
+    <div class="side-bottom">
+      <div class="tip-row"><a class="tip" href="https://ko-fi.com/halolegend159" target="_blank" rel="noopener">Tip jar</a></div>
+      <button class="nav" id="nav-settings"></button>
+      <button class="account" id="account-btn"><span class="avatar" id="acct-av"></span><span class="em" id="acct-em"></span></button>
+    </div>
+  </aside>
+  <main class="main" id="main">
+    <div class="topbar"><button class="icon-btn" id="menu-btn" aria-label="Menu"></button><span class="t" id="topbar-title">Spruced List</span></div>
+    <div id="view"></div>
   </main>
+  <aside class="drawer" id="drawer" aria-label="Task details"></aside>
+  <div class="scrim" id="scrim"></div>
+</div>
 
-  <footer class="foot">
-    <p>Made by Halo Legend 159 · <a href="changelog.html">What's new</a> · <a href="https://github.com/HaloLegend159/Roll-Scorer/issues" target="_blank" rel="noopener">Report a bug</a> · <a href="w/">All weapons</a> · <a href="guide.html">Guide</a></p>
-    <p>Roll data from the <a href="https://github.com/48klocs/dim-wish-list-sources">DIM community wish list</a>. Weapon data from the Bungie API. Not affiliated with Bungie.</p>
-    <p id="meta" class="muted"></p>
-  </footer>
+<div id="modal-root"></div>
+<div id="toasts"></div>
+<canvas id="confetti"></canvas>
+<input type="file" id="import-file" accept=".json,application/json" hidden>
+<input type="file" id="image-file" accept="image/*" multiple hidden>
 
-  <script src="config.js"></script>
-  <script src="apply.js"></script>
-  <script src="favs.js"></script>
-  <script src="scoring.js"></script>
-  <script src="vote.js"></script>
-  <script src="app.js"></script>
+<script type="module" src="./app.js"></script>
 </body>
 </html>
