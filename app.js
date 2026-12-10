@@ -87,6 +87,7 @@ const S = {
   filter: "unsolved", search: "",
   firedLocal: new Set(),
   loaded: new Set(),
+  retries: new Map(),
   sharedSubscribed: false,
 };
 const listById = id => S.myLists.get(id) || S.sharedLists.get(id);
@@ -287,7 +288,7 @@ onAuthStateChanged(auth, user => {
 function stopAll() {
   S.unsubs.forEach(u => u()); S.unsubs = [];
   S.taskUnsubs.forEach(u => u()); S.taskUnsubs.clear();
-  S.myLists.clear(); S.sharedLists.clear(); S.tasks.clear(); S.loaded.clear();
+  S.myLists.clear(); S.sharedLists.clear(); S.tasks.clear(); S.loaded.clear(); S.retries.clear();
   S.sharedSubscribed = false;
   S.view = { type: "today" }; mountedKey = null;
   closeMenu(); $("#modal-root").innerHTML = "";
@@ -305,7 +306,7 @@ function start() {
     if (JSON.stringify(S.settings) !== prev) renderAll();
   }, console.error));
 
-  S.unsubs.push(onSnapshot(query(listCol(), where("ownerId", "==", S.user.uid)), snap => {
+  S.unsubs.push(onSnapshot(query(listCol(), where("ownerId", "==", S.user.uid)), { includeMetadataChanges: true }, snap => {
     applyListChanges(snap, S.myLists);
   }, e => fail(e, "Couldn't load your lists")));
 
@@ -316,7 +317,7 @@ function start() {
 function subscribeShared() {
   if (S.sharedSubscribed || !S.user.emailVerified) { renderSidebar(); return; }
   S.sharedSubscribed = true;
-  S.unsubs.push(onSnapshot(query(listCol(), where("sharedEmails", "array-contains", S.email)), snap => {
+  S.unsubs.push(onSnapshot(query(listCol(), where("sharedEmails", "array-contains", S.email)), { includeMetadataChanges: true }, snap => {
     applyListChanges(snap, S.sharedLists);
   }, e => { console.error(e); S.sharedSubscribed = false; }));
 }
@@ -327,7 +328,8 @@ function applyListChanges(snap, map) {
       map.delete(id);
       if (!listById(id)) dropTasks(id);
     } else {
-      map.set(id, { id, ...ch.doc.data() });
+      // _pending = the list was just created here and Firebase hasn't confirmed it yet
+      map.set(id, { id, ...ch.doc.data(), _pending: ch.doc.metadata.hasPendingWrites });
     }
   });
   syncTaskSubs();
@@ -335,9 +337,9 @@ function applyListChanges(snap, map) {
 }
 function syncTaskSubs() {
   for (const l of allAccessibleLists()) {
-    if (S.taskUnsubs.has(l.id)) continue;
+    if (S.taskUnsubs.has(l.id) || l._pending) continue;   // wait until the list is saved on the server
     const lid = l.id;
-    S.tasks.set(lid, new Map());
+    if (!S.tasks.has(lid)) S.tasks.set(lid, new Map());
     S.taskUnsubs.set(lid, onSnapshot(taskCol(lid), snap => {
       const m = S.tasks.get(lid) || new Map();
       snap.docChanges().forEach(ch => {
@@ -346,9 +348,17 @@ function syncTaskSubs() {
       });
       S.tasks.set(lid, m);
       S.loaded.add(lid);
+      S.retries.delete(lid);
       renderAll();
       checkReminders();
-    }, e => { console.warn("tasks listener closed", lid, e.code); dropTasks(lid); renderAll(); }));
+    }, e => {
+      console.warn("tasks listener closed", lid, e.code);
+      S.taskUnsubs.delete(lid);
+      // If we still have access to the list, try again (covers brand-new lists and just-accepted shares)
+      const tries = (S.retries.get(lid) || 0) + 1;
+      if (listById(lid) && tries <= 6) { S.retries.set(lid, tries); setTimeout(syncTaskSubs, 800 * tries); }
+      else { dropTasks(lid); renderAll(); }
+    }));
   }
 }
 function dropTasks(lid) {
