@@ -117,6 +117,9 @@ const P = {
   filter: '<path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/>',
   checkSquare: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>',
   blank: '',
+  folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
+  folderPlus: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><path d="M12 11v5M9.5 13.5h5"/>',
+  chev: '<path d="m9 6 6 6-6 6"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
 };
 const ic = (name, size = 16, sw = 1.8) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ""}</svg>`;
@@ -134,6 +137,8 @@ const DEFAULT_SETTINGS = {
   confetti: true,
   pinnedLists: [],     // list ids pinned to the top of the sidebar
   sortBy: {},          // listId -> sort key
+  folders: [],         // [{ id, name, collapsed }] personal folders in the sidebar
+  listFolder: {},      // listId -> folderId
 };
 const S = {
   user: null, email: "",
@@ -534,7 +539,7 @@ function renderSidebar() {
     const active = v.type === "list" && v.id === l.id;
     const n = openCount(l.id);
     const icon = !shared && l.sharedEmails?.length ? `<span title="Shared with ${l.sharedEmails.length}" style="color:var(--faint);display:flex">${ic("users", 13)}</span>` : "";
-    return `<button class="nav ${shared ? "two" : ""} ${active ? "active" : ""}" data-list="${l.id}">
+    return `<button class="nav ${shared ? "two" : ""} ${active ? "active" : ""}" data-list="${l.id}" draggable="true">
       <span class="dot"></span>
       <span class="name">${esc(l.name)}${shared ? `<span class="sub">${esc(l.ownerName || l.ownerEmail || "")}</span>` : ""}</span>
       ${icon}${n ? `<span class="count">${n}</span>` : ""}</button>`;
@@ -543,14 +548,28 @@ function renderSidebar() {
   const pinSet = new Set(pinnedIds);
   $("#pinned-wrap").classList.toggle("hidden", !pinnedIds.length);
   $("#pinned-lists").innerHTML = pinnedIds.map(id => item(listById(id), !isOwner(listById(id)))).join("");
-  const mine = sortLists(S.myLists).filter(l => !pinSet.has(l.id));
-  $("#my-lists").innerHTML = mine.length ? mine.map(l => item(l, false)).join("") : `<div class="side-empty">${S.myLists.size ? "All your lists are pinned" : "No lists yet"}</div>`;
+  const folders = S.settings.folders || [];
+  const unpinned = allAccessibleLists().filter(l => !pinSet.has(l.id));
+  const foldersHtml = folders.map(f => {
+    const ls = unpinned.filter(l => folderOf(l.id) === f.id);
+    const hasActive = v.type === "list" && ls.some(l => l.id === v.id);
+    return `<div class="folder ${f.collapsed && !hasActive ? "collapsed" : ""}" data-folder="${f.id}">
+      <div class="folder-head" data-drop="${f.id}">
+        <button class="folder-toggle" data-act="folder-toggle" aria-expanded="${!(f.collapsed && !hasActive)}"><span class="chev">${ic("chev", 12, 2)}</span>${ic("folder", 15)}<span class="name">${esc(f.name)}</span>${ls.length ? `<span class="count">${ls.length}</span>` : ""}</button>
+        <button class="icon-btn folder-more" data-act="folder-menu" aria-label="Folder options">${ic("dots", 14)}</button>
+      </div>
+      <div class="folder-body" data-drop="${f.id}">${ls.map(l => item(l, !isOwner(l))).join("") || `<div class="side-empty">Drag lists here, or use a list's ••• menu</div>`}</div>
+    </div>`;
+  }).join("");
+  const mine = sortLists(S.myLists).filter(l => !pinSet.has(l.id) && !folderOf(l.id));
+  $("#my-lists").innerHTML = foldersHtml + (mine.length ? mine.map(l => item(l, false)).join("") :
+    (folders.length || !S.myLists.size ? (S.myLists.size ? "" : `<div class="side-empty">No lists yet</div>`) : `<div class="side-empty">All your lists are pinned</div>`));
 
   if (!S.user.emailVerified) {
     $("#shared-lists").innerHTML = `<div class="verify">Verify your email to see lists people share with you.
       <div class="links"><button class="link" data-act="resend">Resend email</button><button class="link" data-act="recheck">I've verified</button></div></div>`;
   } else {
-    const shared = sortLists(S.sharedLists).filter(l => !pinSet.has(l.id));
+    const shared = sortLists(S.sharedLists).filter(l => !pinSet.has(l.id) && !folderOf(l.id));
     $("#shared-lists").innerHTML = shared.length ? shared.map(l => item(l, true)).join("") : `<div class="side-empty">Nothing shared with you yet</div>`;
   }
 }
@@ -585,6 +604,7 @@ function mountView(v) {
     root.innerHTML = `<div class="page">
       <div class="head">
         <div class="head-main">
+          <button class="eyebrow crumb hidden" id="list-crumb" data-act="folder-of-list"></button>
           <input class="title" id="list-title" maxlength="120" aria-label="List name" spellcheck="false">
           <div class="subline" id="subline"></div>
         </div>
@@ -705,6 +725,9 @@ function updateList(lid) {
   t.readOnly = !owner;
   t.title = owner ? "Click to rename" : "";
   if (document.activeElement !== t) t.value = l.name;
+  const fid = folderOf(lid), crumb = $("#list-crumb");
+  crumb.classList.toggle("hidden", !fid);
+  if (fid) crumb.innerHTML = `${ic("folder", 12)}${esc(folderById(fid)?.name || "")}`;
 
   const all = tasksOf(lid);
   const open = all.filter(x => !x.solved).length, done = all.length - open;
@@ -968,6 +991,13 @@ $("#account-btn").onclick = e => showMenu(e.currentTarget, [
   { label: "Sign out", icon: "logout", onClick: () => signOut(auth) },
 ], { align: "left" });
 $("#sidebar").addEventListener("click", async e => {
+  const fAct = e.target.closest('[data-act="folder-toggle"], [data-act="folder-menu"]');
+  if (fAct) {
+    const fid = fAct.closest("[data-folder]").dataset.folder;
+    if (fAct.dataset.act === "folder-menu") return folderMenu(fAct, fid);
+    const folders = S.settings.folders || [];
+    return saveSettings({ folders: folders.map(f => f.id === fid ? { ...f, collapsed: !f.collapsed } : f) });
+  }
   const li = e.target.closest("[data-list]");
   if (li) return go({ type: "list", id: li.dataset.list });
   const act = e.target.closest("[data-act]")?.dataset.act;
@@ -983,18 +1013,109 @@ $("#sidebar").addEventListener("click", async e => {
     } else toast("Not verified yet. Click the link in the email first.", { error: true });
   }
 });
-$("#new-list").onclick = async () => {
-  const name = await promptModal("New list", "", "Create list", "e.g. Work, Groceries, House projects");
+async function createList(folderId = null) {
+  const f = folderId ? folderById(folderId) : null;
+  const name = await promptModal(f ? `New list in “${f.name}”` : "New list", "", "Create list", "e.g. Work, Groceries, House projects");
   if (!name) return;
   try {
     const ref = await addDoc(listCol(), {
       name, uuid: newId(), type: 0, ownerId: S.user.uid, ownerEmail: S.email, ownerName: S.user.displayName || "",
       sharedEmails: [], roles: {}, createdAt: Date.now(),
     });
+    if (folderId) setListFolder(ref.id, folderId, true);
     go({ type: "list", id: ref.id });
     setTimeout(() => $("#add-input")?.focus(), 50);
   } catch (err) { fail(err, "Couldn't create list"); }
-};
+}
+$("#new-list").onclick = e => showMenu(e.currentTarget, [
+  { label: "New list", icon: "list", onClick: () => createList() },
+  { label: "New folder", icon: "folderPlus", onClick: () => createFolder() },
+], { align: "left" });
+
+/* =========================================================
+   Folders (personal to each account, like pinned lists)
+   ========================================================= */
+const folderById = id => (S.settings.folders || []).find(f => f.id === id);
+const folderOf = lid => { const f = (S.settings.listFolder || {})[lid]; return f && folderById(f) ? f : null; };
+function setListFolder(lid, fid, quiet = false) {
+  const map = { ...(S.settings.listFolder || {}) };
+  if (fid) map[lid] = fid; else delete map[lid];
+  const patch = { listFolder: map };
+  if (fid) patch.folders = (S.settings.folders || []).map(f => f.id === fid ? { ...f, collapsed: false } : f);
+  saveSettings(patch);
+  if (!quiet) toast(fid ? `Moved “${listById(lid)?.name || "list"}” to ${folderById(fid)?.name}` : `Removed “${listById(lid)?.name || "list"}” from its folder`);
+}
+async function createFolder(thenAddList = null) {
+  const name = await promptModal("New folder", "", "Create folder", "e.g. Work, Home, Projects");
+  if (!name) return null;
+  const f = { id: newId(), name, collapsed: false };
+  saveSettings({ folders: [...(S.settings.folders || []), f] });
+  if (thenAddList) setListFolder(thenAddList, f.id);
+  return f.id;
+}
+function folderPicker(anchor, lid) {
+  const cur = folderOf(lid), folders = S.settings.folders || [];
+  showMenu(anchor, [
+    { heading: "Put this list in" },
+    ...folders.map(f => ({ label: f.name, icon: f.id === cur ? "check" : "folder", onClick: () => { if (f.id !== cur) setListFolder(lid, f.id); } })),
+    ...(cur ? [{ label: "No folder", icon: "x", onClick: () => setListFolder(lid, null) }] : []),
+    ...(folders.length ? ["-"] : []),
+    { label: "New folder…", icon: "folderPlus", onClick: () => createFolder(lid) },
+  ], { align: "left" });
+}
+function folderMenu(anchor, fid) {
+  const f = folderById(fid); if (!f) return;
+  const folders = S.settings.folders || [], i = folders.indexOf(f);
+  const move = d => { const arr = folders.slice(); arr.splice(i, 1); arr.splice(i + d, 0, f); saveSettings({ folders: arr }); };
+  showMenu(anchor, [
+    { label: "New list in this folder", icon: "plus", onClick: () => createList(fid) },
+    { label: "Rename…", icon: "edit", onClick: async () => {
+      const name = await promptModal("Rename folder", f.name, "Rename");
+      if (name && name !== f.name) saveSettings({ folders: folders.map(x => x.id === fid ? { ...x, name } : x) });
+    } },
+    ...(i > 0 ? [{ label: "Move up", icon: "blank", onClick: () => move(-1) }] : []),
+    ...(i < folders.length - 1 ? [{ label: "Move down", icon: "blank", onClick: () => move(1) }] : []),
+    "-",
+    { label: "Delete folder", icon: "trash", danger: true, onClick: async () => {
+      const n = allAccessibleLists().filter(l => folderOf(l.id) === fid).length;
+      const ok = await confirmModal("Delete this folder?", `<b>${esc(f.name)}</b> will be removed.${n ? ` Its ${n} list${n === 1 ? "" : "s"} won't be deleted. They'll move back to My lists or Shared with me.` : ""}`, "Delete folder");
+      if (!ok) return;
+      const map = { ...(S.settings.listFolder || {}) };
+      for (const k of Object.keys(map)) if (map[k] === fid) delete map[k];
+      saveSettings({ folders: folders.filter(x => x.id !== fid), listFolder: map });
+    } },
+  ], { align: "left" });
+}
+// Drag lists onto a folder (or back onto "My lists" / "Shared with me") on desktop
+let dragList = null;
+$("#sidebar").addEventListener("dragstart", e => {
+  const li = e.target.closest("[data-list]"); if (!li) return;
+  dragList = li.dataset.list;
+  e.dataTransfer.effectAllowed = "move";
+  try { e.dataTransfer.setData("text/plain", listById(dragList)?.name || ""); } catch (_) { }
+  li.classList.add("dragging");
+});
+$("#sidebar").addEventListener("dragend", () => { dragList = null; $$(".drop-over, .dragging").forEach(x => x.classList.remove("drop-over", "dragging")); });
+$("#sidebar").addEventListener("dragover", e => {
+  if (!dragList) return;
+  const t = e.target.closest("[data-drop]"); if (!t) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = "move";
+  const zone = t.closest(".folder")?.querySelector(".folder-head") || t;
+  $$(".drop-over").forEach(x => x !== zone && x.classList.remove("drop-over"));
+  zone.classList.add("drop-over");
+});
+$("#sidebar").addEventListener("dragleave", e => {
+  const t = e.target.closest("[data-drop]"); if (t && !t.contains(e.relatedTarget)) (t.closest(".folder")?.querySelector(".folder-head") || t).classList.remove("drop-over");
+});
+$("#sidebar").addEventListener("drop", e => {
+  if (!dragList) return;
+  const t = e.target.closest("[data-drop]"); if (!t) return;
+  e.preventDefault();
+  const fid = t.dataset.drop || null;
+  if ((folderOf(dragList) || null) !== fid) setListFolder(dragList, fid);
+  dragList = null;
+  $$(".drop-over, .dragging").forEach(x => x.classList.remove("drop-over", "dragging"));
+});
 
 let suppressClick = false;
 $("#view").addEventListener("click", async e => {
@@ -1028,6 +1149,7 @@ $("#view").addEventListener("click", async e => {
   else if (act === "filter-menu") filterMenu(el);
   else if (act === "select-toggle") S.selMode ? exitSelect() : enterSelect();
   else if (act === "clear-filters") { S.fpri.clear(); S.fdue = null; updateView(S.view); }
+  else if (act === "folder-of-list") folderPicker(el, lid);
 });
 // Long-press a task on phones to start selecting
 let pressTimer = null, pressXY = null;
@@ -1054,6 +1176,7 @@ function listMenu(anchor, l) {
   const pinned = (S.settings.pinnedLists || []).includes(lid);
   const items = [
     { label: pinned ? "Unpin from sidebar" : "Pin to sidebar", icon: "pin", onClick: () => togglePinList(lid) },
+    { label: folderOf(lid) ? "Move to another folder…" : "Add to folder…", icon: "folder", onClick: () => folderPicker(anchor, lid) },
     { label: "Select tasks", icon: "checkSquare", onClick: () => enterSelect() },
     "-"];
   if (isOwner(l)) items.push(

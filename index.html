@@ -484,6 +484,28 @@ input.title:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-s
 
 
 
+
+/* ---------- folders ---------- */
+.folder{margin:1px 0}
+.folder-head{display:flex;align-items:center;border-radius:var(--r-sm);transition:background .1s}
+.folder-head:hover{background:var(--hover)}
+.folder-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:7px;height:32px;padding:0 6px 0 4px;color:var(--text-2);font-weight:500;text-align:left}
+.folder-toggle .ic{color:var(--muted)}
+.folder-toggle .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-toggle .count{font-size:12px;color:var(--faint)}
+.chev{display:flex;color:var(--faint);transition:transform .15s;transform:rotate(90deg)}
+.folder.collapsed .chev{transform:none}
+.folder-more{width:24px;height:24px;margin-right:4px;opacity:0}
+.folder-head:hover .folder-more,.folder-more:focus-visible{opacity:1}
+.folder-body{padding-left:14px;margin-left:10px;border-left:1px solid var(--border)}
+.folder.collapsed .folder-body{display:none}
+.folder-body .side-empty{padding:4px 8px 6px;font-size:11px}
+.drop-over{background:var(--accent-soft)!important;box-shadow:inset 0 0 0 1px rgba(62,165,122,.5);border-radius:var(--r-sm)}
+.nav.dragging{opacity:.45}
+.crumb{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;font-weight:500;padding:2px 6px;margin:0 0 2px -6px;border-radius:5px}
+.crumb:hover{background:var(--hover);color:var(--text-2)}
+@media (hover:none){ .folder-more{opacity:1} }
+
 /* ---------- sort / filter / select / drafts ---------- */
 .tool-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .btn.sm{height:30px;padding:0 10px;font-size:13px}
@@ -653,9 +675,9 @@ body.selecting .page{padding-bottom:140px}
     </div>
     <div class="side-scroll">
       <div id="pinned-wrap" class="hidden"><div class="side-head"><span>Pinned</span></div><div id="pinned-lists"></div></div>
-      <div class="side-head"><span>My lists</span><button class="icon-btn" id="new-list" title="New list"></button></div>
+      <div class="side-head" data-drop=""><span>My lists</span><button class="icon-btn" id="new-list" title="New list or folder"></button></div>
       <div id="my-lists"></div>
-      <div class="side-head"><span>Shared with me</span></div>
+      <div class="side-head" data-drop=""><span>Shared with me</span></div>
       <div id="shared-lists"></div>
     </div>
     <div class="side-bottom">
