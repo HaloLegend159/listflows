@@ -113,6 +113,10 @@ const P = {
   checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   printer: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>',
+  sort: '<path d="M3 6h12M3 12h8M3 18h4"/><path d="M18 5v14M15 16l3 3 3-3"/>',
+  filter: '<path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/>',
+  checkSquare: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>',
+  blank: '',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
 };
 const ic = (name, size = 16, sw = 1.8) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ""}</svg>`;
@@ -128,6 +132,8 @@ const DEFAULT_SETTINGS = {
   dailySummary: false,
   autoSolveCounters: true,
   confetti: true,
+  pinnedLists: [],     // list ids pinned to the top of the sidebar
+  sortBy: {},          // listId -> sort key
 };
 const S = {
   user: null, email: "",
@@ -144,6 +150,9 @@ const S = {
   sharedSubscribed: false,
   lastAddList: null,
   justDone: new Map(),   // tasks just checked off stay visible for a moment
+  drafts: {},            // unsent "Add a task" text, per list
+  fpri: new Set(), fdue: null,     // filters for the current list
+  selMode: false, sel: new Set(), lastPick: null,   // multi-select
 };
 const listById = id => S.myLists.get(id) || S.sharedLists.get(id);
 const isOwner = l => !!l && l.ownerId === S.user?.uid;
@@ -387,7 +396,14 @@ function stopAll() {
 /* =========================================================
    Data subscriptions
    ========================================================= */
+function draftStoreKey() { return "sl_drafts_" + S.user.uid; }
+function loadDrafts() { try { S.drafts = JSON.parse(localStorage.getItem(draftStoreKey()) || "{}") || {}; } catch (_) { S.drafts = {}; } }
+function setDraft(key, text) {
+  if (text && text.trim()) S.drafts[key] = text; else delete S.drafts[key];
+  try { localStorage.setItem(draftStoreKey(), JSON.stringify(S.drafts)); } catch (_) { }
+}
 function start() {
+  loadDrafts();
   const uref = doc(db, "users", S.user.uid);
   setDoc(uref, { email: S.email, name: S.user.displayName || "", lastSeen: Date.now() }, { merge: true }).catch(console.error);
   S.unsubs.push(onSnapshot(uref, snap => {
@@ -474,6 +490,10 @@ function saveSettings(patch) {
 let mountedKey = null;
 const defaultFilter = () => S.settings.showSolved ? "all" : "open";
 function go(view) {
+  if (!(view.type === "list" && S.view.type === "list" && S.view.id === view.id)) {
+    S.fpri = new Set(); S.fdue = null;
+    exitSelect(true);
+  }
   if (view.type === "list" && (S.view.type !== "list" || S.view.id !== view.id)) {
     S.search = ""; S.filter = defaultFilter();
   }
@@ -519,14 +539,18 @@ function renderSidebar() {
       <span class="name">${esc(l.name)}${shared ? `<span class="sub">${esc(l.ownerName || l.ownerEmail || "")}</span>` : ""}</span>
       ${icon}${n ? `<span class="count">${n}</span>` : ""}</button>`;
   };
-  const mine = sortLists(S.myLists);
-  $("#my-lists").innerHTML = mine.length ? mine.map(l => item(l, false)).join("") : `<div class="side-empty">No lists yet</div>`;
+  const pinnedIds = (S.settings.pinnedLists || []).filter(id => listById(id));
+  const pinSet = new Set(pinnedIds);
+  $("#pinned-wrap").classList.toggle("hidden", !pinnedIds.length);
+  $("#pinned-lists").innerHTML = pinnedIds.map(id => item(listById(id), !isOwner(listById(id)))).join("");
+  const mine = sortLists(S.myLists).filter(l => !pinSet.has(l.id));
+  $("#my-lists").innerHTML = mine.length ? mine.map(l => item(l, false)).join("") : `<div class="side-empty">${S.myLists.size ? "All your lists are pinned" : "No lists yet"}</div>`;
 
   if (!S.user.emailVerified) {
     $("#shared-lists").innerHTML = `<div class="verify">Verify your email to see lists people share with you.
       <div class="links"><button class="link" data-act="resend">Resend email</button><button class="link" data-act="recheck">I've verified</button></div></div>`;
   } else {
-    const shared = sortLists(S.sharedLists);
+    const shared = sortLists(S.sharedLists).filter(l => !pinSet.has(l.id));
     $("#shared-lists").innerHTML = shared.length ? shared.map(l => item(l, true)).join("") : `<div class="side-empty">Nothing shared with you yet</div>`;
   }
 }
@@ -543,7 +567,7 @@ function renderMain() {
 function addRowHtml(today) {
   return `<div class="add-row" id="add-row">${ic("plus", 16, 2)}
     <input id="add-input" placeholder="Add a task" maxlength="300" autocomplete="off" aria-label="Add a task">
-    <span class="add-hint">Enter to add</span>
+    <span class="add-hint">Enter to add</span><span class="draft-hint" title="Not added yet. Click here and press Enter to add it.">Draft</span>
     ${today ? `<select class="input" id="add-list" title="Add to list"></select>` : ""}</div>`;
 }
 
@@ -567,11 +591,17 @@ function mountView(v) {
         <div class="head-actions" id="head-actions"></div>
       </div>
       <div class="toolbar">
-        <div class="seg" id="filters" role="tablist">
-          <button data-f="open">Open</button><button data-f="all">All</button><button data-f="done">Done</button>
+        <div class="tool-left">
+          <div class="seg" id="filters" role="tablist">
+            <button data-f="open">Open</button><button data-f="all">All</button><button data-f="done">Done</button>
+          </div>
+          <button class="btn ghost sm" id="sort-btn" data-act="sort-menu"></button>
+          <button class="btn ghost sm" id="filter-btn" data-act="filter-menu"></button>
+          <button class="btn ghost sm" id="select-btn" data-act="select-toggle"></button>
         </div>
         <div class="search">${ic("search", 14)}<input class="input" id="search" placeholder="Search" autocomplete="off"><kbd>/</kbd></div>
       </div>
+      <div class="filter-bar hidden" id="filter-bar"></div>
       <div class="rows" id="rows"></div>
       <div id="add-wrap">${addRowHtml(false)}</div>
     </div>`;
@@ -620,8 +650,12 @@ function taskRow(lid, t, { showList = false } = {}) {
   if (t.solved && t.completionNote) meta.push(`<span class="m-cnote" title="${esc(t.completionNote)}">${esc(trunc(t.completionNote, 90))}</span>`);
   const c = t.counter?.enabled ? t.counter : null;
   const sel = D.lid === lid && D.tid === t.id;
-  return `<div class="row ${t.solved ? "done" : ""} ${sel ? "sel" : ""}" data-list="${lid}" data-task="${t.id}">
-    <button class="chk p-${pr}" data-act="solve" ${ro ? "disabled" : ""} aria-label="${t.solved ? "Mark as not done" : "Mark as done"}">${ic("check", 11, 3)}</button>
+  const picking = S.selMode && S.view.type === "list";
+  const picked = picking && S.sel.has(t.id);
+  return `<div class="row ${t.solved ? "done" : ""} ${sel && !picking ? "sel" : ""} ${picked ? "picked" : ""}" data-list="${lid}" data-task="${t.id}">
+    ${picking
+      ? `<button class="sbox" data-act="pick" aria-label="${picked ? "Deselect" : "Select"}">${ic("check", 11, 3)}</button>`
+      : `<button class="chk p-${pr}" data-act="solve" ${ro ? "disabled" : ""} aria-label="${t.solved ? "Mark as not done" : "Mark as done"}">${ic("check", 11, 3)}</button>`}
     <div class="row-body" data-act="open">
       <div class="row-title">${t.pinned ? `<span class="pin" title="Pinned">${ic("pin", 13)}</span>` : ""}<span>${esc(t.title || "Untitled")}</span></div>
       ${meta.length ? `<div class="row-meta">${meta.join("")}</div>` : ""}
@@ -684,36 +718,239 @@ function updateList(lid) {
   $$("#filters [data-f]").forEach(b => b.classList.toggle("on", b.dataset.f === S.filter));
 
   const q = S.search.trim().toLowerCase();
-  let ts = sortTasks(all);
+  const sortKey = getSort(lid);
+  let ts = applySort(all.slice(), sortKey);
   if (S.filter === "open") ts = ts.filter(x => !x.solved || S.justDone.has(x.id));
-  if (S.filter === "done") ts = ts.filter(x => x.solved).sort((a, b) => (b.solvedAt || 0) - (a.solvedAt || 0));
+  if (S.filter === "done") { ts = ts.filter(x => x.solved); if (sortKey === "manual") ts.sort((a, b) => (b.solvedAt || 0) - (a.solvedAt || 0)); }
   if (q) ts = ts.filter(x => (x.title || "").toLowerCase().includes(q) || (x.description || "").toLowerCase().includes(q));
+  const filtering = S.fpri.size || S.fdue;
+  if (filtering) ts = ts.filter(passesFilters);
+
+  // toolbar state
+  $("#sort-btn").innerHTML = `${ic("sort", 14)}${sortKey === "manual" ? "Sort" : esc(SORTS[sortKey])}`;
+  $("#sort-btn").classList.toggle("on", sortKey !== "manual");
+  const nf = S.fpri.size + (S.fdue ? 1 : 0);
+  $("#filter-btn").innerHTML = `${ic("filter", 14)}Filter${nf ? ` <span class="badge-n">${nf}</span>` : ""}`;
+  $("#filter-btn").classList.toggle("on", !!nf);
+  $("#select-btn").innerHTML = S.selMode ? `${ic("x", 14)}Cancel` : `${ic("checkSquare", 14)}Select`;
+  $("#select-btn").classList.toggle("on", S.selMode);
+  const fb = $("#filter-bar");
+  if (filtering) {
+    const parts = [...PRIORITIES].reverse().filter(p => S.fpri.has(p)).map(cap);
+    fb.innerHTML = `<span>Showing ${parts.length ? parts.join(", ") + " priority" : "all priorities"}${S.fdue ? " · " + DUE_FILTERS[S.fdue].toLowerCase() : ""}</span><span class="n">${ts.length} task${ts.length === 1 ? "" : "s"}</span><button class="link" data-act="clear-filters">Clear filters</button>`;
+    fb.classList.remove("hidden");
+  } else fb.classList.add("hidden");
+  $("#view").classList.toggle("selmode", S.selMode);
+
   let html = ts.map(x => taskRow(lid, x)).join("");
   if (!html) {
     if (q) html = emptyHtml("search", "No matching tasks", `Nothing in this list matches “${esc(S.search.trim())}”.`);
+    else if (filtering) html = emptyHtml("filter", "No tasks match these filters", `<button class="link" data-act="clear-filters">Clear filters</button>`);
     else if (!all.length) html = edit ? "" : emptyHtml("inbox", "This list is empty");
     else if (S.filter === "open") html = emptyHtml("checkCircle", "All done", `${done} completed task${done === 1 ? "" : "s"}. Switch to Done to see ${done === 1 ? "it" : "them"}.`);
     else html = emptyHtml("inbox", "No completed tasks yet");
   }
   $("#rows").innerHTML = html;
-  $("#add-wrap").classList.toggle("hidden", !edit || S.filter === "done" || !!q);
+  $("#add-wrap").classList.toggle("hidden", !edit || S.filter === "done" || !!q || !!filtering || S.selMode);
   const inp = $("#add-input");
   inp.placeholder = all.length ? "Add a task" : "Add your first task";
+  renderBulk();
+}
+
+/* ---------- sorting & filtering ---------- */
+const SORTS = { manual: "Order added", due: "Due date", priority: "Priority", name: "Name (A–Z)", newest: "Newest first", updated: "Recently updated" };
+const DUE_FILTERS = { overdue: "Overdue", today: "Due today", week: "Due in the next 7 days", none: "No due date" };
+const getSort = lid => S.settings.sortBy?.[lid] || "manual";
+function applySort(arr, key) {
+  const pri = t => PRIORITIES.indexOf(t.priority);
+  const noDue = t => t.dueDate ? 0 : 1;
+  const cmp = {
+    manual: (a, b) => (a.createdAt || 0) - (b.createdAt || 0),
+    due: (a, b) => noDue(a) - noDue(b) || (a.dueDate || "").localeCompare(b.dueDate || "") || pri(b) - pri(a),
+    priority: (a, b) => pri(b) - pri(a) || noDue(a) - noDue(b) || (a.dueDate || "").localeCompare(b.dueDate || "") || (a.createdAt || 0) - (b.createdAt || 0),
+    name: (a, b) => (a.title || "").localeCompare(b.title || "", undefined, { numeric: true, sensitivity: "base" }),
+    newest: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+    updated: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
+  }[key] || ((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  return arr.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || cmp(a, b));
+}
+function passesFilters(t) {
+  if (S.fpri.size && !S.fpri.has(PRIORITIES.includes(t.priority) ? t.priority : "medium")) return false;
+  const td = todayStr();
+  switch (S.fdue) {
+    case "overdue": return !!t.dueDate && t.dueDate < td && !t.solved;
+    case "today": return t.dueDate === td;
+    case "week": return !!t.dueDate && t.dueDate <= addDays(6) && (t.dueDate >= td || !t.solved);
+    case "none": return !t.dueDate;
+  }
+  return true;
+}
+function sortMenu(anchor) {
+  const lid = S.view.id, cur = getSort(lid);
+  showMenu(anchor, [{ heading: "Sort tasks by" }, ...Object.entries(SORTS).map(([k, label]) => ({
+    label, icon: k === cur ? "check" : "blank",
+    onClick: () => saveSettings({ sortBy: { ...(S.settings.sortBy || {}), [lid]: k } }),
+  })), { heading: "Pinned tasks always stay on top" }], { align: "left" });
+}
+function filterMenu(anchor) {
+  const again = () => { updateView(S.view); setTimeout(() => filterMenu($("#filter-btn")), 0); };
+  const items = [{ heading: "Priority" },
+    ...[...PRIORITIES].reverse().map(p => ({ label: cap(p), icon: S.fpri.has(p) ? "check" : "blank", onClick: () => { S.fpri.has(p) ? S.fpri.delete(p) : S.fpri.add(p); again(); } })),
+    "-", { heading: "Due date" },
+    { label: "Any time", icon: !S.fdue ? "check" : "blank", onClick: () => { S.fdue = null; again(); } },
+    ...Object.entries(DUE_FILTERS).map(([k, label]) => ({ label, icon: S.fdue === k ? "check" : "blank", onClick: () => { S.fdue = S.fdue === k ? null : k; again(); } })),
+  ];
+  if (S.fpri.size || S.fdue) items.push("-", { label: "Clear filters", icon: "x", onClick: () => { S.fpri.clear(); S.fdue = null; updateView(S.view); } });
+  showMenu(anchor, items, { align: "left" });
+}
+
+/* ---------- multi-select ---------- */
+function enterSelect(tid) {
+  if (S.view.type !== "list") return;
+  if (D.tid) closeDrawer(true);
+  S.selMode = true;
+  if (tid) { S.sel.add(tid); S.lastPick = tid; }
+  document.body.classList.add("selecting");
+  updateView(S.view);
+}
+function exitSelect(silent = false) {
+  if (!S.selMode && !S.sel.size) return;
+  S.selMode = false; S.sel.clear(); S.lastPick = null;
+  document.body.classList.remove("selecting");
+  $("#bulk")?.classList.add("hidden");
+  if (!silent && S.user) updateView(S.view);
+}
+function visibleTaskIds() { return $$("#rows .row").map(r => r.dataset.task); }
+function pickRow(tid, range = false) {
+  if (range && S.lastPick) {
+    const ids = visibleTaskIds(); const a = ids.indexOf(S.lastPick), b = ids.indexOf(tid);
+    if (a >= 0 && b >= 0) { for (let i = Math.min(a, b); i <= Math.max(a, b); i++) S.sel.add(ids[i]); }
+  } else if (S.sel.has(tid)) S.sel.delete(tid);
+  else S.sel.add(tid);
+  S.lastPick = tid;
+  updateView(S.view);
+}
+function pickedTasks() { const lid = S.view.id; return [...S.sel].map(id => taskOf(lid, id)).filter(Boolean); }
+function renderBulk() {
+  const bar = $("#bulk");
+  if (!S.selMode || S.view.type !== "list") { bar.classList.add("hidden"); return; }
+  for (const id of [...S.sel]) if (!taskOf(S.view.id, id)) S.sel.delete(id);
+  const n = S.sel.size, edit = canEdit(listById(S.view.id));
+  const ts = pickedTasks();
+  const allDone = n && ts.every(t => t.solved), allPinned = n && ts.every(t => t.pinned);
+  const dis = !n ? "disabled" : "", edis = !n || !edit ? "disabled" : "";
+  const vis = visibleTaskIds();
+  const allPicked = vis.length && vis.every(id => S.sel.has(id));
+  bar.innerHTML = `<span class="n">${n ? `${n} selected` : "Select tasks"}</span>
+    <button data-b="all">${allPicked ? "Deselect all" : "Select all"}</button><span class="sep"></span>
+    <button data-b="done" ${edis}>${ic("check", 14)}${allDone ? "Not done" : "Done"}</button>
+    <button data-b="pri" ${edis}>${ic("flag", 14)}Priority</button>
+    <button data-b="due" ${edis}>${ic("cal", 14)}Due</button>
+    <button data-b="pin" ${edis}>${ic("pin", 14)}${allPinned ? "Unpin" : "Pin"}</button>
+    <button data-b="move" ${edis}>${ic("move", 14)}Move</button>
+    <button data-b="copy" ${dis}>${ic("copy", 14)}Copy</button>
+    <button data-b="dup" ${edis}>${ic("copy", 14)}Duplicate</button>
+    <button data-b="del" class="danger" ${edis}>${ic("trash", 14)}Delete</button><span class="sep"></span>
+    <button data-b="x" aria-label="Exit selection" title="Exit selection (Esc)">${ic("x", 14)}</button>`;
+  bar.classList.remove("hidden");
+}
+async function inChunks(items, fn) { for (let i = 0; i < items.length; i += 20) await Promise.all(items.slice(i, i + 20).map(fn)); }
+$("#bulk").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-b]"); if (!b || b.disabled) return;
+  const lid = S.view.id, ts = pickedTasks(), n = ts.length;
+  const plural = `${n} task${n === 1 ? "" : "s"}`;
+  switch (b.dataset.b) {
+    case "x": return exitSelect();
+    case "all": {
+      const vis = visibleTaskIds();
+      if (vis.every(id => S.sel.has(id))) S.sel.clear(); else vis.forEach(id => S.sel.add(id));
+      return updateView(S.view);
+    }
+    case "done": {
+      const target = !ts.every(t => t.solved), prev = ts.map(t => [t.id, t.solved, t.solvedAt ?? null]);
+      exitSelect();
+      await inChunks(ts, t => patchTask(lid, t.id, { solved: target, solvedAt: target ? Date.now() : null }));
+      if (target) confetti();
+      toast(`Marked ${plural} ${target ? "done" : "not done"}`, { action: { label: "Undo", fn: () => inChunks(prev, ([id, sv, sa]) => patchTask(lid, id, { solved: sv, solvedAt: sa })) } });
+      return;
+    }
+    case "pri": return showMenu(b, [...PRIORITIES].reverse().map(p => ({ label: cap(p), icon: "flag", onClick: async () => {
+      exitSelect(); await inChunks(ts, t => patchTask(lid, t.id, { priority: p })); toast(`Set ${plural} to ${cap(p)} priority`);
+    } })), { align: "left" });
+    case "due": return showMenu(b, [
+      ["Today", todayStr()], ["Tomorrow", addDays(1)], ["Next week", addDays(7)], ["Remove due date", null],
+    ].map(([label, d]) => ({ label, icon: d ? "cal" : "x", onClick: async () => {
+      exitSelect(); await inChunks(ts, t => patchTask(lid, t.id, { dueDate: d, dueAt: null })); toast(d ? `Set ${plural} due ${fmtDue(d).toLowerCase()}` : `Removed due dates from ${plural}`);
+    } })), { align: "left" });
+    case "pin": {
+      const target = !ts.every(t => t.pinned);
+      exitSelect(); await inChunks(ts, t => patchTask(lid, t.id, { pinned: target }));
+      return;
+    }
+    case "dup":
+      exitSelect();
+      try { await inChunks(ts, t => copyTask(lid, t, lid, { titleSuffix: " (copy)" })); toast(`Duplicated ${plural}`); }
+      catch (err) { fail(err, "Couldn't duplicate"); }
+      return;
+    case "move": case "copy": return bulkMoveCopy(lid, ts, b.dataset.b === "move");
+    case "del": {
+      exitSelect();
+      try {
+        const saved = [];
+        await inChunks(ts, async t => {
+          const imgs = t.imageCount ? (await getDocs(query(imgCol(lid), where("taskId", "==", t.id)))).docs.map(d => ({ id: d.id, data: d.data() })) : [];
+          saved.push({ t: { ...t }, imgs });
+          await Promise.all(imgs.map(im => deleteDoc(doc(db, "lists", lid, "images", im.id))));
+          await deleteDoc(taskRef(lid, t.id));
+        });
+        toast(`Deleted ${plural}`, { ms: 8000, action: { label: "Undo", fn: () => inChunks(saved, async ({ t, imgs }) => {
+          const { id, ...data } = t;
+          await setDoc(taskRef(lid, id), data);
+          await Promise.all(imgs.map(im => setDoc(doc(db, "lists", lid, "images", im.id), im.data)));
+        }).catch(err => fail(err, "Couldn't restore")) } });
+      } catch (err) { fail(err, "Couldn't delete"); }
+      return;
+    }
+  }
+});
+function bulkMoveCopy(lid, ts, move) {
+  const targets = editableLists().filter(x => x.id !== lid);
+  if (!targets.length) return toast("Create another list first, then you can move or copy tasks into it.", { error: true });
+  const n = ts.length;
+  const m = openModal(`<div class="modal-in"><h2>${move ? "Move" : "Copy"} ${n} task${n === 1 ? "" : "s"}</h2>
+    <p>Choose where they should go.</p>
+    <select class="input" id="mc-sel">${targets.map(x => `<option value="${x.id}">${esc(x.name)}${isOwner(x) ? "" : " (shared)"}</option>`).join("")}</select>
+    <div class="modal-actions"><button class="btn" id="mc-c">Cancel</button><button class="btn primary" id="mc-ok">${move ? "Move" : "Copy"}</button></div></div>`);
+  $("#mc-c", m.el).onclick = m.close;
+  $("#mc-ok", m.el).onclick = async () => {
+    const dst = $("#mc-sel", m.el).value;
+    m.close(); exitSelect();
+    try {
+      await inChunks(ts, async t => { await copyTask(lid, t, dst); if (move) await deleteTaskDeep(lid, t.id); });
+      toast(`${move ? "Moved" : "Copied"} ${n} task${n === 1 ? "" : "s"} to ${listById(dst)?.name || "list"}`, { action: { label: "Open list", fn: () => go({ type: "list", id: dst }) } });
+    } catch (err) { fail(err, `Couldn't ${move ? "move" : "copy"} tasks`); }
+  };
 }
 
 function bindAddRow(today) {
   const inp = $("#add-input");
+  const key = today ? "today" : S.view.id;
+  const row = $("#add-row");
+  const sync = () => row.classList.toggle("has-draft", !!inp.value.trim());
+  inp.value = S.drafts[key] || "";
+  sync();
+  inp.oninput = () => { setDraft(key, inp.value); sync(); };
   inp.onkeydown = async e => {
-    if (e.key === "Escape") { inp.value = ""; inp.blur(); return; }
+    if (e.key === "Escape") { inp.value = ""; setDraft(key, ""); sync(); inp.blur(); return; }
     if (e.key !== "Enter" || e.isComposing) return;
     e.preventDefault();
     const title = inp.value.trim(); if (!title) return;
     const lid = today ? $("#add-list").value : S.view.id;
     if (!lid || !canEdit(listById(lid))) return;
-    inp.value = "";
+    inp.value = ""; setDraft(key, ""); sync();
     if (today) S.lastAddList = lid;
     try { await quickAdd(lid, title, today ? { dueDate: todayStr() } : {}); }
-    catch (err) { inp.value = title; fail(err, "Couldn't add task"); }
+    catch (err) { inp.value = title; setDraft(key, title); sync(); fail(err, "Couldn't add task"); }
   };
   if (today) $("#add-list").onchange = e => { S.lastAddList = e.target.value; };
 }
@@ -759,7 +996,15 @@ $("#new-list").onclick = async () => {
   } catch (err) { fail(err, "Couldn't create list"); }
 };
 
+let suppressClick = false;
 $("#view").addEventListener("click", async e => {
+  if (suppressClick) { suppressClick = false; e.preventDefault(); return; }
+  const anyRow = e.target.closest(".row");
+  if (anyRow && S.view.type === "list") {
+    const onCtl = e.target.closest('[data-act="menu"], [data-act="inc"], [data-act="dec"]');
+    if (S.selMode && !onCtl) { pickRow(anyRow.dataset.task, e.shiftKey); return; }
+    if (!S.selMode && (e.ctrlKey || e.metaKey) && !onCtl) { e.preventDefault(); enterSelect(anyRow.dataset.task); return; }
+  }
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const act = el.dataset.act;
@@ -779,11 +1024,38 @@ $("#view").addEventListener("click", async e => {
   if (!l) return;
   if (act === "share") openShare(lid);
   else if (act === "list-menu") listMenu(el, l);
+  else if (act === "sort-menu") sortMenu(el);
+  else if (act === "filter-menu") filterMenu(el);
+  else if (act === "select-toggle") S.selMode ? exitSelect() : enterSelect();
+  else if (act === "clear-filters") { S.fpri.clear(); S.fdue = null; updateView(S.view); }
 });
+// Long-press a task on phones to start selecting
+let pressTimer = null, pressXY = null;
+$("#view").addEventListener("touchstart", e => {
+  const row = e.target.closest(".row"); if (!row || S.view.type !== "list" || e.target.closest("button")) return;
+  pressXY = [e.touches[0].clientX, e.touches[0].clientY];
+  pressTimer = setTimeout(() => {
+    pressTimer = null; suppressClick = true;
+    if (navigator.vibrate) navigator.vibrate(15);
+    S.selMode ? pickRow(row.dataset.task) : enterSelect(row.dataset.task);
+  }, 450);
+}, { passive: true });
+$("#view").addEventListener("touchmove", e => {
+  if (pressTimer && pressXY && Math.hypot(e.touches[0].clientX - pressXY[0], e.touches[0].clientY - pressXY[1]) > 10) { clearTimeout(pressTimer); pressTimer = null; }
+}, { passive: true });
+$("#view").addEventListener("touchend", () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } });
 
+function togglePinList(lid) {
+  const cur = (S.settings.pinnedLists || []).filter(id => listById(id));
+  saveSettings({ pinnedLists: cur.includes(lid) ? cur.filter(x => x !== lid) : [...cur, lid] });
+}
 function listMenu(anchor, l) {
   const lid = l.id;
-  const items = [];
+  const pinned = (S.settings.pinnedLists || []).includes(lid);
+  const items = [
+    { label: pinned ? "Unpin from sidebar" : "Pin to sidebar", icon: "pin", onClick: () => togglePinList(lid) },
+    { label: "Select tasks", icon: "checkSquare", onClick: () => enterSelect() },
+    "-"];
   if (isOwner(l)) items.push(
     { label: "Rename", icon: "edit", onClick: () => { const t = $("#list-title"); t.focus(); t.select(); } },
     { label: "Share…", icon: "users", onClick: () => openShare(lid) },
@@ -815,8 +1087,12 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (menuEl) { closeMenu(); return; }
     if (document.body.classList.contains("nav-open")) { document.body.classList.remove("nav-open"); return; }
+    if (S.selMode) { exitSelect(); return; }
     if (D.tid) { closeDrawer(); return; }
     return;
+  }
+  if (S.selMode && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !typing(document.activeElement)) {
+    e.preventDefault(); visibleTaskIds().forEach(id => S.sel.add(id)); updateView(S.view); return;
   }
   if (typing(document.activeElement) || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "n" || e.key === "N") { const i = $("#add-input"); if (i && i.offsetParent) { e.preventDefault(); i.focus(); i.scrollIntoView({ block: "nearest" }); } }
@@ -826,7 +1102,7 @@ document.addEventListener("keydown", e => {
 document.addEventListener("mousedown", e => {
   if (!D.tid) return;
   const t = e.target;
-  if (t.closest("#drawer, .row, .menu, .modal-back, #toasts, .add-row, .topbar, #sidebar, .scrim")) return;
+  if (t.closest("#drawer, .row, .menu, .modal-back, #toasts, .add-row, .topbar, #sidebar, .scrim, #bulk")) return;
   closeDrawer();
 });
 
@@ -834,8 +1110,21 @@ document.addEventListener("mousedown", e => {
    Task actions
    ========================================================= */
 function patchTask(lid, tid, patch) {
-  return updateDoc(taskRef(lid, tid), { ...patch, updatedAt: Date.now() }).catch(err => fail(err, "Couldn't save"));
+  // Show the change immediately, then save. If saving fails, put it back.
+  const t = taskOf(lid, tid), now = Date.now();
+  let prev = null;
+  if (t) {
+    prev = {}; for (const k of Object.keys(patch)) prev[k] = t[k];
+    Object.assign(t, patch, { updatedAt: now });
+    renderSoon();
+  }
+  return updateDoc(taskRef(lid, tid), { ...patch, updatedAt: now }).catch(err => {
+    if (t && prev) { Object.assign(t, prev); renderSoon(); }
+    fail(err, "Couldn't save");
+  });
 }
+let renderQueued = false;
+function renderSoon() { if (renderQueued) return; renderQueued = true; queueMicrotask(() => { renderQueued = false; renderAll(); }); }
 async function quickAdd(lid, title, extra = {}) {
   const now = Date.now(), id = newId();
   const data = {
@@ -1101,7 +1390,12 @@ function renderDrawer() {
   if (document.activeElement !== de && !D.timers.desc) de.value = t.description || "";
   autosize(ti); autosize(de);
   const props = $("#dr-props");
-  if (!props.contains(document.activeElement) && !D.timers.cnote) props.innerHTML = propsHtml(t, ro);
+  const ae = document.activeElement;
+  const editingProp = props.contains(ae) && ((ae.tagName === "INPUT" && !["checkbox", "radio", "button"].includes(ae.type)) || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT");
+  if (!editingProp && !D.timers.cnote) {
+    const html = propsHtml(t, ro);
+    if (props.dataset.last !== html) { props.innerHTML = html; props.dataset.last = html; }
+  }
   $("#dr-notes").innerHTML = notesHtml(t, ro);
   const foot = t.createdAt > 1e11 ? [`Created ${ago(t.createdAt)}`] : [];
   if (t.updatedAt && t.updatedAt - (t.createdAt || 0) > 2000) foot.push(`updated ${ago(t.updatedAt)}`);
